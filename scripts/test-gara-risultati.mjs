@@ -62,6 +62,26 @@ t('trovata per data e avversario normalizzato', () => {
   assert.equal(r.modo, 'trovata'); assert.equal(r.id, '100');
 });
 t('nessuna', () => assert.equal(GR.trovaPartita(MR, { data: '2026-11-08', avversario: 'Altri' }).modo, null));
+// Anticipo: gara giocata il 14, in calendario il 15 (caso Moncalieri)
+const MRV = {
+  a: { date: '2026-11-15', opponentName: 'Moncalieri', location: 'away', homeScore: null, awayScore: null, scorers: [] },
+  b: { date: '2027-03-14', opponentName: 'Moncalieri', location: 'home', homeScore: null, awayScore: null },
+  c: { date: '2026-11-13', opponentName: 'Moncalieri', homeScore: 2, awayScore: 0 },
+  d: { date: '2026-11-12', opponentName: 'Moncalieri', gara: { salvataIl: 'x' } }
+};
+t('vicina: stesso avversario a un giorno di distanza, senza risultato', () => {
+  const r = GR.trovaPartita(MRV, { data: '2026-11-14', avversario: 'moncalieri' });
+  assert.equal(r.modo, 'vicina'); assert.equal(r.id, 'a');
+});
+t('vicina: oltre 3 giorni o gia con risultato non si propone', () => {
+  assert.equal(GR.trovaPartita(MRV, { data: '2026-11-10', avversario: 'Moncalieri' }).modo, null);
+  assert.equal(GR.trovaPartita({ c: MRV.c, d: MRV.d }, { data: '2026-11-13', avversario: 'Moncalieri' }).modo, 'trovata');
+  assert.equal(GR.trovaPartita({ c: MRV.c, d: MRV.d }, { data: '2026-11-14', avversario: 'Moncalieri' }).modo, null);
+});
+t('vicina: la data esatta vince sulla vicina', () => {
+  const r = GR.trovaPartita(MRV, { data: '2026-11-15', avversario: 'Moncalieri' });
+  assert.equal(r.modo, 'trovata'); assert.equal(r.id, 'a');
+});
 
 // ── datiDaGara ───────────────────────────────────────────────────
 const stato = {

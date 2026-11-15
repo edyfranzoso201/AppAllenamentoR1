@@ -637,7 +637,7 @@
 
   <div class="gg-toast" id="gg-toast"></div>
 
-<script src="/gara/gara-risultati.js?v=3"></script>
+<script src="/gara/gara-risultati.js?v=4"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════
 //  Gestione Gara — cronometro partita + report PDF per la stampa
@@ -2722,7 +2722,18 @@ async function salvaNeiRisultati() {
 
     // 3. Destinazione: partita legata, oppure stessa data + avversario,
     //    oppure nuova partita.
-    const t = GaraRisultati.trovaPartita(partite, { matchId: info.matchId, data: info.data, avversario: nomeAvversaria() });
+    let t = GaraRisultati.trovaPartita(partite, { matchId: info.matchId, data: info.data, avversario: nomeAvversaria() });
+    // Stesso avversario ma a un altro giorno (anticipo/posticipo): si chiede.
+    // Annulla = non e' quella, si prosegue come partita nuova.
+    if (t.modo === 'vicina') {
+      const dIt = String(info.data).split('-').reverse().join('/');
+      if (confirm('In Risultati c\'è già ' + GaraRisultati.etichettaPartita(t.match) + ', ancora senza risultato, ma la gara ha data ' + dIt +
+                  '.\n\nÈ la stessa partita?\nOK = salvo lì\nAnnulla = è un\'altra partita')) {
+        t = { id: t.id, match: t.match, modo: 'confermata' };
+      } else {
+        t = { id: null, match: null, modo: null };
+      }
+    }
     let noiCasa = info.noiCasa === '1' || info.noiCasa === 1;
     // Casa/trasferta: per una partita gia' in Risultati vale quella di
     // Risultati. scoreHome della gara e' sempre "noi": con la tendina
@@ -2752,6 +2763,10 @@ async function salvaNeiRisultati() {
         avvisoMostrato = !!avvisoCasa;
         if (!confirm(conAvviso('Salvo su ' + GaraRisultati.etichettaPartita(t.match) + '? (in Dati gara hai ' + inDati + ')'))) return;
       }
+      matchId = t.id;
+    } else if (t.modo === 'confermata') {
+      // gia' chiesto sopra: resta solo da dire dell'eventuale casa/trasferta
+      if (avvisoCasa) { avvisoMostrato = true; if (!confirm(avvisoCasa + '. Continuo?')) return; }
       matchId = t.id;
     } else if (t.modo === 'trovata') {
       avvisoMostrato = !!avvisoCasa;

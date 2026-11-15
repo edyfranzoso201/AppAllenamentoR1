@@ -230,6 +230,20 @@
           return { id: ks[i], match: m, modo: 'trovata' };
         }
       }
+      // Anticipo o posticipo: in calendario la partita e' a un altro giorno
+      // (es. gara giocata sabato, calendario domenica). Stesso avversario
+      // entro 3 giorni e ancora senza risultato: si propone quella, altrimenti
+      // la gara finirebbe in una partita nuova e quella del calendario
+      // resterebbe vuota. Chi salva conferma, non si sceglie da soli.
+      var g0 = giorniDa(q.data), meglio = null, dist = 4;
+      for (var j = 0; j < ks.length; j++) {
+        var v = matchResults[ks[j]];
+        if (!isObj(v) || normNome(v.opponentName) !== avv) continue;
+        if (isObj(v.gara) || (v.homeScore != null && v.homeScore !== '') || (v.awayScore != null && v.awayScore !== '')) continue;
+        var d = Math.abs(giorniDa(v.date) - g0);
+        if (d < dist) { dist = d; meglio = ks[j]; }
+      }
+      if (meglio !== null) return { id: meglio, match: matchResults[meglio], modo: 'vicina' };
     }
     return { id: null, match: null, modo: null };
   }
