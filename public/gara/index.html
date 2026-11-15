@@ -637,7 +637,7 @@
 
   <div class="gg-toast" id="gg-toast"></div>
 
-<script src="/gara/gara-risultati.js?v=2"></script>
+<script src="/gara/gara-risultati.js?v=3"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════
 //  Gestione Gara — cronometro partita + report PDF per la stampa
@@ -1418,13 +1418,26 @@ function correggiOrari() {
     campi.push(['t' + k + 'Start', 'Inizio ' + k + '° tempo'], ['t' + k + 'End', 'Fine ' + k + '° tempo']);
   }
   let cambiati = 0;
+  const toccati = new Set();               // tempi a cui e' cambiato un orario
+  const inizioCambiato = new Set();
+  const segna = (key, davvero) => {
+    const k = Number(key.match(/\d+/)[0]);
+    toccati.add(k);
+    if (davvero && /Start$/.test(key)) inizioCambiato.add(k);
+    cambiati++;
+  };
   for (const [key, label] of campi) {
     const attuale = periodTimestamps[key] ? fmtOra(periodTimestamps[key]) : '';
     const risp = prompt(label + '\n\nScrivi l’ora in formato HH:MM (vuoto = lascia; "-" = cancella):', attuale);
     if (risp === null) break;              // Annulla: interrompe la sequenza
     const v = risp.trim();
     if (v === '') continue;                // lascia com'e'
-    if (v === '-') { periodTimestamps[key] = null; cambiati++; continue; }
+    // Ora riconfermata senza cambiarla: l'orario resta quello preciso (non si
+    // arrotonda al minuto), ma il tempo viene comunque ricalcolato. Serve
+    // alle gare corrette PRIMA che i minuti seguissero gli orari: basta
+    // ripassare gli orari con OK.
+    if (v === attuale) { segna(key, false); continue; }
+    if (v === '-') { periodTimestamps[key] = null; segna(key, true); continue; }
     const m = v.match(/^(\d{1,2})[:.](\d{2})$/);
     if (!m) { alert('Formato non valido: ' + v + '\nUsa HH:MM, per esempio 16:05.'); continue; }
     const hh = Number(m[1]), mm = Number(m[2]);
@@ -1433,9 +1446,44 @@ function correggiOrari() {
     const base = info.data ? new Date(info.data + 'T00:00:00') : new Date();
     base.setHours(hh, mm, 0, 0);
     periodTimestamps[key] = base.getTime();
-    cambiati++;
+    segna(key, true);
   }
-  if (cambiati) { salvaStato(); renderTimer(); toast('Orari aggiornati.'); }
+  if (!cambiati) return;
+
+  // I minuti giocati seguono gli orari. Il minutaggio usa durateTempi (i
+  // secondi del cronometro al "Fine tempo"): se correggi i fischi e la durata
+  // resta quella del cronometro, la tabella continua a dire 45' per un tempo
+  // che ne e' durato 37. Qui la durata diventa fine - inizio.
+  const ricalcolati = [], incoerenti = [];
+  for (const k of toccati) {
+    const s = inizioTempo(k), e = fineTempo(k);
+    if (s && e) {
+      const d = GaraRisultati.durataDaOrari(s, e);
+      if (d == null) incoerenti.push(k);
+      else { durateTempi[k] = d; ricalcolati.push(k); }
+    } else if (s && inizioCambiato.has(k) && k === currentPeriod && !periodoChiuso &&
+               timerStartEpoch !== null) {
+      // Tempo ancora in corso (cronometro avviato in ritardo o in anticipo):
+      // il cronometro riparte dall'inizio vero. Solo se l'ora e' plausibile
+      // (nel passato, entro 4 ore): con la data gara sbagliata in Dati gara
+      // l'orario cadrebbe in un altro giorno e il cronometro impazzirebbe.
+      const trascorsi = Math.floor((Date.now() - s) / 1000);
+      if (trascorsi >= 0 && trascorsi < 4 * 3600) {
+        timerSeconds = trascorsi;
+        timerSecondsAtStart = trascorsi;
+        timerStartEpoch = Date.now();
+        ricalcolati.push(k);
+      }
+    }
+  }
+  salvaStato();
+  renderTimer();
+  renderSalvaRisultati();
+  if (incoerenti.length) {
+    alert('Nel ' + incoerenti.join('° e nel ') + '° tempo la fine non viene dopo l’inizio: ' +
+          'i minuti giocati di quel tempo non sono stati ricalcolati. Controlla gli orari.');
+  }
+  toast(ricalcolati.length ? 'Orari aggiornati: minuti giocati ricalcolati.' : 'Orari aggiornati.');
 }
 
 // ── Rosa ───────────────────────────────────────────────────────────────

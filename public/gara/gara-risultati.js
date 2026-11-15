@@ -59,6 +59,18 @@
     return Math.max(0, (m - 1) * 60);
   }
 
+  // Secondi giocati in un tempo, ricavati dagli orari di inizio e fine
+  // (millisecondi). Serve a "Correggi orari": quando l'utente scrive l'ora
+  // vera dei fischi, la durata del tempo deve seguirla, altrimenti il
+  // minutaggio resta quello del cronometro (magari dimenticato acceso).
+  // null se manca un orario o se la fine non viene dopo l'inizio: in quel
+  // caso chi chiama lascia la durata che aveva.
+  function durataDaOrari(inizio, fine) {
+    var a = Number(inizio), b = Number(fine);
+    if (!inizio || !fine || isNaN(a) || isNaN(b) || b <= a) return null;
+    return Math.round((b - a) / 1000);
+  }
+
   // Rigioca la cronologia: i titolari partono in campo al secondo 0 del 1o
   // tempo, ogni cambio chiude il tratto di chi esce e apre quello di chi
   // entra, l'espulsione chiude e basta. I tratti si sommano (rientri del
@@ -427,6 +439,7 @@
     etichettaIntervallo: etichettaIntervallo,
     leggiMinutoTesto: leggiMinutoTesto,
     secondoEvento: secondoEvento,
+    durataDaOrari: durataDaOrari,
     calcolaMinutaggio: calcolaMinutaggio,
     eventiDaBlocco: eventiDaBlocco,
     minutaggioPartita: minutaggioPartita,

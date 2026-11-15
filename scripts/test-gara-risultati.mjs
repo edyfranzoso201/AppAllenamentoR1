@@ -276,4 +276,27 @@ t('id numerici in titolari ed eventi', () => {
   assert.equal(GR.minutaggioPartita(g)['11'].tot, 3600);
 });
 
+// ── durataDaOrari (Correggi orari -> minuti giocati) ─────────────
+t('durata dagli orari: 17:01-17:38 = 37 minuti', () => {
+  const a = new Date('2026-11-14T17:01:00').getTime(), b = new Date('2026-11-14T17:38:00').getTime();
+  assert.equal(GR.durataDaOrari(a, b), 37 * 60);
+});
+t('durata dagli orari: manca un orario o fine non dopo l inizio', () => {
+  assert.equal(GR.durataDaOrari(null, 1000), null);
+  assert.equal(GR.durataDaOrari(1000, null), null);
+  assert.equal(GR.durataDaOrari(5000, 5000), null);
+  assert.equal(GR.durataDaOrari(9000, 5000), null);
+});
+t('il minutaggio segue la durata corretta, cambio oltre la fine tagliato', () => {
+  const dur = { 1: 37 * 60, 2: 33 * 60 };
+  const mm = GR.calcolaMinutaggio({ titolari: ['7', '9'], numTempi: 2, durata: 45,
+    durataTempo: p => dur[p],
+    // cambio segnato al 41' dal cronometro rimasto acceso: il tempo vero e' finito al 37'
+    eventi: [{ tipo: 'cambio', playerId: 9, playerInId: 11, periodo: 1, min: 41, minuto: "41'", sec: 2460 }] });
+  assert.deepEqual(mm['7'].tempi, [2220, 1980]);
+  assert.equal(mm['7'].tot, 4200);
+  assert.equal(mm['9'].tempi[0], 2220);
+  assert.equal(mm['11'].tempi[1], 1980);
+});
+
 console.log(`\n${n} test superati`);
