@@ -667,7 +667,7 @@
       <div class="gg-card">
         <h2>&#8635; Aggiornamento app</h2>
         <div class="gg-hint" style="margin-bottom:11px;">
-          Se la PWA installata mostra ancora una versione vecchia, premi qui con rete attiva per scaricare l&rsquo;ultima versione (i dati della gara restano salvati). Versione pagina: <strong>v33</strong>.
+          Se la PWA installata mostra ancora una versione vecchia, premi qui con rete attiva per scaricare l&rsquo;ultima versione (i dati della gara restano salvati). Versione pagina: <strong>v34</strong>.
         </div>
         <button type="button" class="gg-btn-ghost" id="btnForzaAggiorna" style="width:100%;">&#8635; Forza aggiornamento PWA</button>
       </div>
@@ -687,7 +687,7 @@
 
 <script src="/gara/gara-risultati.js?v=4"></script>
 <!-- [GEMINI-MOD 2026-11-29] Caricamento modulo vocale gratuito (Web Speech API + parser locale) -->
-<script src="/gara/gara-voce.js?v=1"></script>
+<script src="/gara/gara-voce.js?v=2"></script>
 <!-- [/GEMINI-MOD] -->
 <script>
 // ═══════════════════════════════════════════════════════════════════════
@@ -2399,10 +2399,11 @@ function etichettaTipoVoce(tipo) {
 
 function gestisciTrascrizioneVoce(finale, alternative) {
   if (typeof GaraVoce === 'undefined') return;
+  const conv = convocati();
   const inCampo = inCampoOra();
-  const chiGioca = inCampo.length ? inCampo : (titolari().length ? titolari() : convocati());
+  const chiGioca = inCampo.length ? inCampo : (titolari().length ? titolari() : conv);
   const opts = {
-    convocati: convocati(),
+    convocati: conv,
     inCampo: chiGioca,
     panchina: disponibiliEntrare(),
     avversario: nomeAvversaria()
@@ -2421,15 +2422,38 @@ function gestisciTrascrizioneVoce(finale, alternative) {
     aggiornaCampiEvento();
   }
 
+  if (!conv.length && players.length && ['gol','ammonizione','espulsione','cambio'].includes(res.tipo)) {
+    res.avvisi = ['Nessun atleta è in distinta: apri la scheda Rosa e seleziona i convocati.'];
+  }
+
   let giocOk = true;
   let entraOk = true;
   if (res.playerId) {
     giocOk = selezionaOpzioneSePresente('evGiocatore', res.playerId);
-    if (!giocOk) res.avvisi.push('Atleta non selezionabile per questo tipo di evento.');
+    if (!giocOk && res.tipo === 'gol' && !eEspulso(res.playerId)) {
+      // Se l'atleta e' in distinta ma risulta in panchina o gia' sostituito
+      // (es. test o cambio non ancora segnato), lo rende comunque selezionabile con avviso.
+      const p = trovaGiocatore(res.playerId);
+      const sel = document.getElementById('evGiocatore');
+      if (p && p.inDistinta && sel) {
+        const opt = document.createElement('option');
+        opt.value = String(p.id);
+        opt.textContent = (p.num ? p.num + '. ' : '') + p.name + ' (non in campo)';
+        sel.appendChild(opt);
+        sel.value = String(p.id);
+        giocOk = true;
+        res.avvisi.push(res.playerName + ' non risulta attualmente in campo (panchina o già uscito), ma è stato preselezionato.');
+      }
+    }
+    if (!giocOk) {
+      res.avvisi.push(res.tipo === 'cambio'
+        ? (res.playerName + ' non risulta attualmente in campo per uscire.')
+        : (res.playerName + ' non è selezionabile per questo tipo di evento.'));
+    }
   }
   if (res.playerInId) {
     entraOk = selezionaOpzioneSePresente('evEntra', res.playerInId);
-    if (!entraOk) res.avvisi.push('Atleta in entrata non disponibile in panchina.');
+    if (!entraOk) res.avvisi.push(res.playerInName + ' non risulta disponibile in panchina per entrare.');
   }
   if (res.tipo === 'nota' && res.nota) {
     document.getElementById('evNota').value = res.nota;

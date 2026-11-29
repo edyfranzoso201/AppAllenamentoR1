@@ -9,11 +9,12 @@
   'use strict';
 
   var NUMERI_BASE = {
-    zero: 0, uno: 1, una: 1, un: 1, due: 2, tre: 3, quattro: 4, cinque: 5,
-    sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10, undici: 11, dodici: 12,
-    tredici: 13, quattordici: 14, quindici: 15, sedici: 16, diciassette: 17,
-    diciotto: 18, diciannove: 19, venti: 20, trenta: 30, quaranta: 40,
-    cinquanta: 50, sessanta: 60, settanta: 70, ottanta: 80, novanta: 90,
+    zero: 0, uno: 1, una: 1, un: 1, due: 2, du: 2, tre: 3, quattro: 4, quattr: 4,
+    cinque: 5, cinqu: 5, sei: 6, sette: 7, sett: 7, otto: 8, ott: 8, nove: 9, nov: 9,
+    dieci: 10, undici: 11, undic: 11, dodici: 12, dodic: 12, tredici: 13, tredic: 13,
+    quattordici: 14, quattordic: 14, quindici: 15, quindic: 15, sedici: 16, sedic: 16,
+    diciassette: 17, diciassett: 17, diciotto: 18, diciott: 18, diciannove: 19, diciannov: 19,
+    venti: 20, trenta: 30, quaranta: 40, cinquanta: 50, sessanta: 60, settanta: 70, ottanta: 80, novanta: 90,
     primo: 1, secondo: 2, terzo: 3, quarto: 4, quinto: 5,
     sesto: 6, settimo: 7, ottavo: 8, nono: 9, decimo: 10
   };
@@ -29,9 +30,9 @@
     'a', 'al', 'allo', 'alla', 'ai', 'agli', 'alle',
     'da', 'dal', 'per', 'con', 'su', 'in', 'nel', 'nella',
     'gol', 'goal', 'rete', 'segna', 'segnato', 'marcato', 'marcatore', 'nostro',
-    'ammonizione', 'ammonito', 'ammonita', 'cartellino', 'giallo',
-    'espulsione', 'espulso', 'espulsa', 'rosso',
-    'sostituzione', 'cambio', 'cambia', 'esce', 'entra', 'fuori', 'dentro',
+    'ammonizione', 'ammonito', 'ammonita', 'ammonire', 'cartellino', 'giallo',
+    'espulsione', 'espulso', 'espulsa', 'espellere', 'rosso',
+    'sostituzione', 'sostituisci', 'sostituire', 'cambio', 'cambia', 'esce', 'entra', 'fuori', 'dentro', 'togli', 'leva', 'metti',
     'numero', 'maglia', 'giocatore', 'atleta', 'minuto', 'ha', 'e'
   ]);
 
@@ -149,19 +150,19 @@
     }
 
     // 3. Sostituzione / cambio
-    var haEsce = /\b(?:esce|uscito|uscita|fuori)\b/.test(norm);
-    var haEntra = /\b(?:entra|entrato|entrata|dentro)\b/.test(norm);
-    if (/\b(?:sostituzion[ei]|cambio|cambia)\b/.test(norm) || (haEsce && haEntra)) {
+    var haEsce = /\b(?:esce|uscito|uscita|fuori|togli|leva)\b/.test(norm);
+    var haEntra = /\b(?:entra|entrato|entrata|dentro|metti)\b/.test(norm);
+    if (/\b(?:sostituzion[ei]|sostituisc[ia]|sostituire|cambio|cambia)\b/.test(norm) || (haEsce && haEntra)) {
       return 'cambio';
     }
 
     // 4. Espulsione (prima di ammonizione se presenti parole chiare)
-    if (/\b(?:espulsion[ei]|espuls[oa]|cartellino rosso|rosso)\b/.test(norm)) {
+    if (/\b(?:espulsion[ei]|espuls[oa]|espellere|cartellino rosso|doppio giallo|rosso)\b/.test(norm)) {
       return 'espulsione';
     }
 
     // 5. Ammonizione
-    if (/\b(?:ammonizion[ei]|ammonit[oa]|cartellino giallo|giallo)\b/.test(norm)) {
+    if (/\b(?:ammonizion[ei]|ammonit[oa]|ammonire|cartellino giallo|giallo)\b/.test(norm)) {
       return 'ammonizione';
     }
 
@@ -287,8 +288,8 @@
   }
 
   function estraiSegmentiCambio(norm) {
-    var esceIdx = norm.search(/\b(?:esce|uscito|uscita|fuori)\b/);
-    var entraIdx = norm.search(/\b(?:entra|entrato|entrata|dentro)\b/);
+    var esceIdx = norm.search(/\b(?:esce|uscito|uscita|fuori|togli|leva)\b/);
+    var entraIdx = norm.search(/\b(?:entra|entrato|entrata|dentro|metti)\b/);
 
     if (esceIdx !== -1 && entraIdx !== -1) {
       if (esceIdx < entraIdx) {
@@ -303,8 +304,8 @@
       };
     }
 
-    // Forme brevi: "cambio Rossi per Bianchi", "sostituzione 7 al posto di 14"
-    var pulita = norm.replace(/\b(?:sostituzion[ei]|cambio|cambia)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    // Forme brevi: "cambio Rossi per Bianchi", "sostituzione 7 al posto di 14", "cambia Rossi con Bianchi"
+    var pulita = norm.replace(/\b(?:sostituzion[ei]|sostituisc[ia]|sostituire|cambio|cambia)\b/g, ' ').replace(/\s+/g, ' ').trim();
     var mSep = pulita.match(/^(.+?)\s+(?:per|con|al posto di|->)\s+(.+)$/);
     if (mSep) {
       return { segEsce: mSep[1].trim(), segEntra: mSep[2].trim() };

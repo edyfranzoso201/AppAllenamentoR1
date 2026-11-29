@@ -142,5 +142,26 @@ t('frase non valida restituisce ok=false con avviso', () => {
   assert.equal(r.avvisi.length > 0, true);
 });
 
+t('minuto ordinale complesso (ventiquattresimo e diciassettesimo)', () => {
+  const r1 = GV.interpretaComando('Gol Rossi al ventiquattresimo', opts);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.minTesto, '24');
+  const r2 = GV.interpretaComando('Ammonito Bianchi al diciassettesimo', opts);
+  assert.equal(r2.ok, true);
+  assert.equal(r2.minTesto, '17');
+});
+
+t('sostituisci X con Y e doppio giallo', () => {
+  const r1 = GV.interpretaComando('Sostituisci Rossi con Conti', opts);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.tipo, 'cambio');
+  assert.equal(r1.playerId, '1');
+  assert.equal(r1.playerInId, '5');
+  const r2 = GV.interpretaComando('Doppio giallo a Bianchi', opts);
+  assert.equal(r2.ok, true);
+  assert.equal(r2.tipo, 'espulsione');
+  assert.equal(r2.playerId, '2');
+});
+
 console.log('\nTotale test superati:', n);
 // [/GEMINI-MOD]
