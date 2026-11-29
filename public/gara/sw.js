@@ -20,8 +20,8 @@
 // Ogni modifica di public/gara/gara-risultati.js vuole anche una ?v= nuova,
 // uguale in DUE posti: il tag script di index.html e la voce in PRECACHE.
 // Con la stessa ?v= la cache (cache-first) continuerebbe a servire il file vecchio.
-// [GEMINI-MOD 2026-11-29] Incremento versione cache PWA e precache modulo vocale gara-voce.js
-const CACHE = 'gara-v32';
+// [GEMINI-MOD 2026-11-29] Incremento versione cache PWA a gara-v33 e precache modulo vocale gara-voce.js
+const CACHE = 'gara-v33';
 
 // Il PDF si genera con jsPDF preso dal CDN. Senza queste due voci in cache,
 // "Genera PDF" fallirebbe proprio nel caso piu' probabile: campo senza rete,
@@ -71,6 +71,14 @@ self.addEventListener('activate', event => {
   );
 });
 
+// [GEMINI-MOD 2026-11-29] Attivazione immediata su richiesta esplicita della pagina
+self.addEventListener('message', event => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+// [/GEMINI-MOD]
+
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -87,7 +95,9 @@ self.addEventListener('fetch', event => {
   // ricaduta sulla copia in cache quando non c'e' campo.
   if (req.mode === 'navigate' || url.pathname === '/gara/' || url.pathname === '/gara/index.html') {
     event.respondWith(
-      fetch(req)
+      // [GEMINI-MOD 2026-11-29] Forza rivalidazione HTTP sulla navigazione PWA per evitare copie vecchie
+      fetch(req.url, { cache: 'no-cache' })
+      // [/GEMINI-MOD]
         .then(res => {
           const copia = res.clone();
           caches.open(CACHE).then(c => c.put('/gara/', copia)).catch(() => {});

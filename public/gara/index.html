@@ -312,6 +312,12 @@
       <div class="gg-alert" id="ggAlertDimenticato"></div>
       <!-- Stato del blocco schermo: vedi aggiornaStatoSchermo() -->
       <div class="gg-alert" id="ggAlertSchermo" style="display:none"></div>
+      <!-- [GEMINI-MOD 2026-11-29] Banner arancione ben visibile per aggiornamento PWA -->
+      <div class="gg-alert" id="ggAlertAggiorna" style="display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <span>&#8635; <strong>Nuova versione disponibile:</strong> aggiorna la PWA per usare le ultime novit&agrave;.</span>
+        <button type="button" id="btnAggiornaBanner" style="background:#d97706;border:none;border-radius:7px;color:#fff;padding:7px 12px;font-size:0.8rem;font-weight:700;cursor:pointer;white-space:nowrap;">&#8635; Aggiorna app</button>
+      </div>
+      <!-- [/GEMINI-MOD] -->
 
       <div class="gg-timer-wrap">
         <div class="gg-periodo" id="periodoLabel">1&deg; Tempo</div>
@@ -656,6 +662,16 @@
         </div>
         <button type="button" class="gg-btn-danger" id="btnNuovaGara" style="width:100%;">Azzera la gara</button>
       </div>
+
+      <!-- [GEMINI-MOD 2026-11-29] Pulsante manuale in Report per forzare aggiornamento PWA -->
+      <div class="gg-card">
+        <h2>&#8635; Aggiornamento app</h2>
+        <div class="gg-hint" style="margin-bottom:11px;">
+          Se la PWA installata mostra ancora una versione vecchia, premi qui con rete attiva per scaricare l&rsquo;ultima versione (i dati della gara restano salvati). Versione pagina: <strong>v33</strong>.
+        </div>
+        <button type="button" class="gg-btn-ghost" id="btnForzaAggiorna" style="width:100%;">&#8635; Forza aggiornamento PWA</button>
+      </div>
+      <!-- [/GEMINI-MOD] -->
     </div>
 
   </div>
@@ -3245,6 +3261,9 @@ function alRientroDaStandby() {
     ricalcolaDaEpoch();
     renderTimer();
     if (timerStartEpoch !== null || supplStartEpoch !== null) acquisisciWakeLock();
+    // [GEMINI-MOD 2026-11-29] Controlla aggiornamenti PWA quando si riapre l'app dal background
+    if (swReg) swReg.update().catch(() => {});
+    // [/GEMINI-MOD]
   } else {
     salvaStato();
   }
@@ -3336,6 +3355,9 @@ function aggiornaCampiEvento() {
 // ── Avvio ──────────────────────────────────────────────────────────────
 async function init() {
   aggiornaEtichettaAnnata();
+  // [GEMINI-MOD 2026-11-29] Registra subito Service Worker prima di await caricaRosa() per non perdere updatefound/controllerchange
+  preparaInstallazione();
+  // [/GEMINI-MOD]
 
   const st = caricaStato();
   if (!info.data) info.data = new Date().toISOString().slice(0, 10);
@@ -3545,8 +3567,6 @@ async function init() {
   // di sistema, e si riprende il wake lock che il sistema ha rilasciato.
   document.addEventListener('visibilitychange', alRientroDaStandby);
   window.addEventListener('beforeunload', salvaStato);
-
-  preparaInstallazione();
 }
 
 // In alto va il nome della squadra, non l'id interno dell'annata: uno come
@@ -3569,51 +3589,80 @@ function aggiornaEtichettaAnnata() {
 function mostraAggiornamento() {
   const b = document.getElementById('ggAggiorna');
   if (b) b.style.display = '';
+  // [GEMINI-MOD 2026-11-29] Mostra anche il banner arancione ben visibile sopra il cronometro
+  const banner = document.getElementById('ggAlertAggiorna');
+  if (banner) banner.style.display = 'flex';
+  // [/GEMINI-MOD]
 }
 
 // ── PWA: installazione e funzionamento offline ────────────────────────
 // Il service worker ha scope /gara/: non intercetta nulla del resto
 // dell'app, quindi convive con /sw.js (le push) senza sovrapporsi.
 let promptInstalla = null;
+// [GEMINI-MOD 2026-11-29] Rilevamento robusto aggiornamenti PWA (controllerchange, waiting, updateViaCache: 'none')
+let swReg = null;
+let swInizializzato = false;
+
+async function eseguiAggiornamentoApp(forza) {
+  const inMarcia = timerStartEpoch !== null || supplStartEpoch !== null;
+  if (inMarcia && !confirm('Il cronometro sta andando. Aggiornare adesso?')) return;
+  if (forza && !navigator.onLine) {
+    toast('Serve connessione internet per aggiornare la PWA.');
+    return;
+  }
+  salvaStato();
+  try {
+    if (swReg && swReg.waiting) {
+      swReg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
+    if (navigator.onLine) {
+      if (swReg) await swReg.update().catch(() => {});
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter(k => k.startsWith('gara-')).map(k => caches.delete(k)));
+      }
+    }
+  } catch (e) {}
+  location.reload();
+}
+
+function osservaWorkerInArrivo(worker) {
+  if (!worker) return;
+  worker.addEventListener('statechange', () => {
+    if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+      mostraAggiornamento();
+    }
+  });
+}
 
 function preparaInstallazione() {
+  if (swInizializzato) return;
+  swInizializzato = true;
+
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/gara/sw.js', { scope: '/gara/' })
+    const avevaController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (avevaController) mostraAggiornamento();
+    });
+
+    navigator.serviceWorker.register('/gara/sw.js', { scope: '/gara/', updateViaCache: 'none' })
       .then(reg => {
-        // Senza questo, una correzione pubblicata NON arriva sul telefono: la
-        // PWA continua a servire la pagina dalla cache e la rete la rimpiazza
-        // solo al giro dopo. E' successo davvero (fix di ieri: desktop a
-        // posto, telefono ancora col bug). Qui si cerca la versione nuova a
-        // ogni avvio, e quando e' pronta lo si DICE, invece di aggiornare di
-        // nascosto: a meta' partita una ricarica non richiesta perderebbe il
-        // cronometro in corso, quindi la decisione resta all'utente.
-        reg.addEventListener('updatefound', () => {
-          const nuovo = reg.installing;
-          if (!nuovo) return;
-          nuovo.addEventListener('statechange', () => {
-            if (nuovo.state === 'installed' && navigator.serviceWorker.controller) {
-              mostraAggiornamento();
-            }
-          });
-        });
+        swReg = reg;
+        if (reg.waiting) mostraAggiornamento();
+        if (reg.installing) osservaWorkerInArrivo(reg.installing);
+        reg.addEventListener('updatefound', () => osservaWorkerInArrivo(reg.installing));
         reg.update().catch(() => {});
       })
       .catch(e => console.warn('Service worker Andamento Gara non registrato:', e));
   }
 
   const btnAgg = document.getElementById('ggAggiorna');
-  if (btnAgg) {
-    btnAgg.addEventListener('click', () => {
-      // Ricarica esplicita: il worker nuovo ha gia' fatto skipWaiting, quindi
-      // basta ricaricare per prendere la pagina aggiornata. Lo stato della
-      // partita e' su localStorage e viene riletto all'avvio, ma il
-      // cronometro in corso non va interrotto senza chiedere.
-      const inMarcia = timerStartEpoch !== null || supplStartEpoch !== null;
-      if (inMarcia && !confirm('Il cronometro sta andando. Aggiornare adesso?')) return;
-      salvaStato();
-      location.reload();
-    });
-  }
+  if (btnAgg) btnAgg.addEventListener('click', () => eseguiAggiornamentoApp(true));
+  const btnBanner = document.getElementById('btnAggiornaBanner');
+  if (btnBanner) btnBanner.addEventListener('click', () => eseguiAggiornamentoApp(true));
+  const btnForza = document.getElementById('btnForzaAggiorna');
+  if (btnForza) btnForza.addEventListener('click', () => eseguiAggiornamentoApp(true));
+// [/GEMINI-MOD]
 
   const bottoni = [document.getElementById('btnInstalla'), document.getElementById('btnInstalla2')];
   const card = document.getElementById('cardInstalla');
