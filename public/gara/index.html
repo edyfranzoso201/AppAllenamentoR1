@@ -271,6 +271,27 @@
       .timer-display{font-size:52px;}
       .team-score{font-size:44px;}
     }
+    /* [GEMINI-MOD 2026-11-29] Stili per compilazione vocale evento in #evPannello */
+    .gg-voce-wrap{margin-bottom:12px;}
+    .gg-voce-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+    .gg-voce-btn{flex:1;min-width:180px;display:inline-flex;align-items:center;justify-content:center;gap:7px;
+                 background:var(--panel);border:1px solid var(--border2);border-radius:9px;color:var(--txt);
+                 padding:10px 13px;font-size:0.88rem;font-weight:700;cursor:pointer;transition:border-color .15s,background .15s;}
+    .gg-voce-btn:hover{border-color:var(--accent);}
+    .gg-voce-btn.listening{background:rgba(245,158,11,0.16);border-color:var(--arancio);color:#fcd34d;
+                           animation:ggVocePulse 1.2s ease-in-out infinite;}
+    @keyframes ggVocePulse{0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,0.35);}50%{box-shadow:0 0 0 6px rgba(245,158,11,0);}}
+    .gg-voce-stato{margin-top:8px;padding:9px 11px;border-radius:8px;font-size:0.8rem;line-height:1.45;
+                   background:var(--panel);border:1px solid var(--border2);color:var(--txt);display:none;}
+    .gg-voce-stato.ok{border-color:var(--accent);background:rgba(25,135,84,0.14);}
+    .gg-voce-stato.warn{border-color:var(--arancio);background:rgba(245,158,11,0.13);color:#fcd34d;}
+    .gg-voce-stato.err{border-color:var(--rosso);background:rgba(220,38,38,0.14);color:#fca5a5;}
+    .gg-voce-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;}
+    .gg-voce-confirm{background:var(--accent);border:none;border-radius:7px;color:#fff;padding:7px 12px;
+                     font-size:0.8rem;font-weight:700;cursor:pointer;}
+    .gg-voce-clear{background:none;border:1px solid var(--border2);border-radius:7px;color:var(--muted);
+                   padding:7px 10px;font-size:0.78rem;cursor:pointer;}
+    /* [/GEMINI-MOD] */
   </style>
 </head>
 <body>
@@ -367,6 +388,17 @@
            pagina. I dati della gara si compilano prima e hanno una tab loro. -->
       <div class="gg-card" id="evPannello">
         <h2 id="evTitolo">&#10133; Registra evento</h2>
+        <!-- [GEMINI-MOD 2026-11-29] Pulsante e stato per compilazione vocale opzionale (doppio flusso manuale + voce) -->
+        <div class="gg-voce-wrap" id="voceWrap">
+          <div class="gg-voce-bar">
+            <button type="button" class="gg-voce-btn" id="btnVoce">&#127908; Compila a voce</button>
+          </div>
+          <div class="gg-hint" style="margin-top:5px;">
+            Es. &laquo;Gol Rossi&raquo;, &laquo;Ammonito il 5&raquo;, &laquo;Espulso Bianchi&raquo;, &laquo;Cambio esce Rossi entra Conti&raquo;.
+          </div>
+          <div class="gg-voce-stato" id="voceStato"></div>
+        </div>
+        <!-- [/GEMINI-MOD] -->
         <div class="gg-field">
           <label>Tipo</label>
           <select id="evTipo">
@@ -638,6 +670,9 @@
   <div class="gg-toast" id="gg-toast"></div>
 
 <script src="/gara/gara-risultati.js?v=4"></script>
+<!-- [GEMINI-MOD 2026-11-29] Caricamento modulo vocale gratuito (Web Speech API + parser locale) -->
+<script src="/gara/gara-voce.js?v=1"></script>
+<!-- [/GEMINI-MOD] -->
 <script>
 // ═══════════════════════════════════════════════════════════════════════
 //  Gestione Gara — cronometro partita + report PDF per la stampa
@@ -2284,6 +2319,9 @@ function aggiungiEvento() {
 
   document.getElementById('evNota').value = '';
   document.getElementById('evMinuto').value = '';
+  // [GEMINI-MOD 2026-11-29] Pulizia banner vocale dopo salvataggio evento
+  pulisciStatoVoce();
+  // [/GEMINI-MOD]
   salvaStato();
   renderEventi();
   renderTimer();
@@ -2294,6 +2332,166 @@ function aggiungiEvento() {
   toast('Evento aggiunto al ' + minuto);
   if (tipo === 'cambio') avvisaStep(stepPrima);
 }
+
+// [GEMINI-MOD 2026-11-29] Integrazione compilazione vocale in #evPannello (doppio flusso manuale + voce)
+let voceRec = null;
+
+function pulisciStatoVoce() {
+  const box = document.getElementById('voceStato');
+  if (!box) return;
+  box.style.display = 'none';
+  box.className = 'gg-voce-stato';
+  box.innerHTML = '';
+}
+
+function mostraStatoVoce(classe, html) {
+  const box = document.getElementById('voceStato');
+  if (!box) return;
+  box.className = 'gg-voce-stato' + (classe ? ' ' + classe : '');
+  box.innerHTML = html;
+  box.style.display = 'block';
+}
+
+function aggiornaBottoneVoce(inAscolto) {
+  const btn = document.getElementById('btnVoce');
+  if (!btn) return;
+  btn.classList.toggle('listening', !!inAscolto);
+  btn.innerHTML = inAscolto
+    ? '&#9209; In ascolto&hellip; (tocca per fermare)'
+    : '&#127908; Compila a voce';
+}
+
+function selezionaOpzioneSePresente(selectId, val) {
+  const sel = document.getElementById(selectId);
+  if (!sel || !val) return false;
+  const ok = Array.from(sel.options).some(o => String(o.value) === String(val));
+  if (ok) sel.value = String(val);
+  return ok;
+}
+
+function etichettaTipoVoce(tipo) {
+  switch (tipo) {
+    case 'gol':         return '⚽ Gol nostro';
+    case 'gol-avv':     return '⚽ Gol avversari';
+    case 'ammonizione': return '🟨 Ammonizione';
+    case 'espulsione':  return '🟥 Espulsione';
+    case 'cambio':      return '🔄 Sostituzione';
+    case 'nota':        return '📝 Nota';
+    default:            return tipo || 'Evento';
+  }
+}
+
+function gestisciTrascrizioneVoce(finale, alternative) {
+  if (typeof GaraVoce === 'undefined') return;
+  const inCampo = inCampoOra();
+  const chiGioca = inCampo.length ? inCampo : (titolari().length ? titolari() : convocati());
+  const opts = {
+    convocati: convocati(),
+    inCampo: chiGioca,
+    panchina: disponibiliEntrare(),
+    avversario: nomeAvversaria()
+  };
+
+  let res = GaraVoce.interpretaComando(finale, opts);
+  if (!res.ok && Array.isArray(alternative)) {
+    for (let i = 0; i < alternative.length; i++) {
+      const altRes = GaraVoce.interpretaComando(alternative[i], opts);
+      if (altRes.ok) { res = altRes; break; }
+    }
+  }
+
+  if (res.tipo) {
+    document.getElementById('evTipo').value = res.tipo;
+    aggiornaCampiEvento();
+  }
+
+  let giocOk = true;
+  let entraOk = true;
+  if (res.playerId) {
+    giocOk = selezionaOpzioneSePresente('evGiocatore', res.playerId);
+    if (!giocOk) res.avvisi.push('Atleta non selezionabile per questo tipo di evento.');
+  }
+  if (res.playerInId) {
+    entraOk = selezionaOpzioneSePresente('evEntra', res.playerInId);
+    if (!entraOk) res.avvisi.push('Atleta in entrata non disponibile in panchina.');
+  }
+  if (res.tipo === 'nota' && res.nota) {
+    document.getElementById('evNota').value = res.nota;
+  }
+  if (res.minTesto) {
+    document.getElementById('evMinuto').value = res.minTesto;
+  }
+
+  const pronto = res.ok && giocOk && entraOk;
+  let riepilogo = '<strong>' + esc(etichettaTipoVoce(res.tipo)) + '</strong>';
+  if (res.tipo === 'cambio') {
+    riepilogo += ' — Esce <strong>' + esc(res.playerName || '?') + '</strong>, entra <strong>' + esc(res.playerInName || '?') + '</strong>';
+  } else if (res.playerName) {
+    riepilogo += ' — <strong>' + esc(res.playerName) + '</strong>';
+  } else if (res.nota) {
+    riepilogo += ' — ' + esc(res.nota);
+  }
+  riepilogo += res.minTesto ? ' (' + esc(res.minTesto) + '’)' : ' (minuto corrente)';
+
+  const udito = '<div class="gg-hint">Udito: &laquo;' + esc(res.testoOriginale) + '&raquo;</div>';
+  const avvisiHtml = res.avvisi.length
+    ? '<div style="margin-top:4px;">&#9888;&#65039; ' + res.avvisi.map(esc).join(' ') + '</div>'
+    : '';
+  const azioniHtml = '<div class="gg-voce-actions">' +
+    (pronto ? '<button type="button" class="gg-voce-confirm" id="btnVoceConferma">&#9989; Conferma subito</button>' : '') +
+    '<button type="button" class="gg-voce-clear" id="btnVoceChiudi">Chiudi</button>' +
+    '</div>';
+
+  mostraStatoVoce(pronto && !res.avvisi.length ? 'ok' : 'warn',
+    '<div>' + riepilogo + '</div>' + udito + avvisiHtml + azioniHtml);
+  vibra(pronto ? 35 : 70);
+}
+
+function toggleVoceEvento() {
+  if (voceRec) {
+    voceRec.stop();
+    return;
+  }
+  if (typeof GaraVoce === 'undefined' || !GaraVoce.supportato()) {
+    mostraStatoVoce('warn',
+      'Riconoscimento vocale non supportato da questo browser: usa i campi manuali qui sotto.' +
+      '<div class="gg-voce-actions"><button type="button" class="gg-voce-clear" id="btnVoceChiudi">Chiudi</button></div>');
+    return;
+  }
+  if (!navigator.onLine) {
+    mostraStatoVoce('warn',
+      'Connessione assente: a bordo campo offline usa i campi manuali o la Rosa.' +
+      '<div class="gg-voce-actions"><button type="button" class="gg-voce-clear" id="btnVoceChiudi">Chiudi</button></div>');
+    return;
+  }
+
+  voceRec = GaraVoce.creaRiconoscimento({
+    lang: 'it-IT',
+    onStart: () => {
+      aggiornaBottoneVoce(true);
+      mostraStatoVoce('', 'In ascolto… pronuncia evento e giocatore (es. &laquo;Gol Rossi&raquo;).');
+    },
+    onInterim: (parziale) => {
+      mostraStatoVoce('', 'Sto ascoltando: &laquo;' + esc(parziale) + '&raquo;');
+    },
+    onResult: (finale, alternative) => {
+      gestisciTrascrizioneVoce(finale, alternative);
+    },
+    onError: (msg) => {
+      mostraStatoVoce('err', esc(msg) +
+        '<div class="gg-voce-actions"><button type="button" class="gg-voce-clear" id="btnVoceChiudi">Chiudi</button></div>');
+    },
+    onEnd: () => {
+      voceRec = null;
+      aggiornaBottoneVoce(false);
+    }
+  });
+  if (voceRec) {
+    try { voceRec.start(); }
+    catch (e) { voceRec = null; aggiornaBottoneVoce(false); }
+  }
+}
+// [/GEMINI-MOD]
 
 // ── Modifica di un evento della cronologia ────────────────────────────
 // Si riusa il pannello "Registra evento" invece di un modale: stessi campi,
@@ -3321,6 +3519,13 @@ async function init() {
 
   document.getElementById('evTipo').addEventListener('change', aggiornaCampiEvento);
   document.getElementById('btnAddEvento').addEventListener('click', aggiungiEvento);
+  // [GEMINI-MOD 2026-11-29] Listener microfono e azioni rapide nel banner vocale
+  document.getElementById('btnVoce').addEventListener('click', toggleVoceEvento);
+  document.getElementById('voceStato').addEventListener('click', e => {
+    if (e.target.closest('#btnVoceConferma')) { aggiungiEvento(); return; }
+    if (e.target.closest('#btnVoceChiudi')) { pulisciStatoVoce(); }
+  });
+  // [/GEMINI-MOD]
   document.getElementById('eventiList').addEventListener('click', e => {
     const mod = e.target.closest('[data-mod-ev]');
     if (mod) { iniziaModifica(Number(mod.dataset.modEv)); return; }
