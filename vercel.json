@@ -62,7 +62,7 @@
         },
         {
           "key": "Permissions-Policy",
-          "value": "geolocation=(self), camera=(), microphone=(), payment=(), usb=()"
+          "value": "geolocation=(self), camera=(), microphone=(self), payment=(), usb=()"
         },
         {
           "key": "Content-Security-Policy",
