@@ -30,8 +30,11 @@
     'a', 'al', 'allo', 'alla', 'ai', 'agli', 'alle',
     'da', 'dal', 'per', 'con', 'su', 'in', 'nel', 'nella',
     'gol', 'goal', 'rete', 'segna', 'segnato', 'marcato', 'marcatore', 'nostro',
-    'ammonizione', 'ammonito', 'ammonita', 'ammonire', 'cartellino', 'giallo',
-    'espulsione', 'espulso', 'espulsa', 'espellere', 'rosso',
+    // 'giallo' e 'rosso' NON stanno qui: sono anche cognomi (Rosso e' comune in
+    // Piemonte) e da stopword quel giocatore non si troverebbe mai. Quando
+    // indicano il cartellino li toglie togliInnesco() prima di cercare l'atleta.
+    'ammonizione', 'ammonito', 'ammonita', 'ammonire', 'cartellino',
+    'espulsione', 'espulso', 'espulsa', 'espellere',
     'sostituzione', 'sostituisci', 'sostituire', 'cambio', 'cambia', 'esce', 'entra', 'fuori', 'dentro', 'togli', 'leva', 'metti',
     'numero', 'maglia', 'giocatore', 'atleta', 'minuto', 'ha', 'e'
   ]);
@@ -156,22 +159,38 @@
       return 'cambio';
     }
 
-    // 4. Espulsione (prima di ammonizione se presenti parole chiare)
-    if (/\b(?:espulsion[ei]|espuls[oa]|espellere|cartellino rosso|doppio giallo|rosso)\b/.test(norm)) {
-      return 'espulsione';
-    }
+    // 4. Espulsione / 5. Ammonizione con parole inequivocabili
+    if (RE_ESPULSIONE.test(norm)) return 'espulsione';
+    if (RE_AMMONIZIONE.test(norm)) return 'ammonizione';
 
-    // 5. Ammonizione
-    if (/\b(?:ammonizion[ei]|ammonit[oa]|ammonire|cartellino giallo|giallo)\b/.test(norm)) {
-      return 'ammonizione';
-    }
-
-    // 6. Gol nostro
+    // 6. Gol nostro (prima di "rosso"/"giallo" da soli: "Gol Rosso" e' un gol)
     if (/\b(?:gol|goal|rete|segna|ha segnato|marcato)\b/.test(norm)) {
       return 'gol';
     }
 
+    // 7. "Rosso Bianchi" / "Giallo al 7": colore da solo
+    if (/\brosso\b/.test(norm)) return 'espulsione';
+    if (/\bgiallo\b/.test(norm)) return 'ammonizione';
+
     return '';
+  }
+
+  var RE_ESPULSIONE = /\b(?:espulsion[ei]|espuls[oa]|espellere|cartellino rosso|doppio giallo)\b/;
+  var RE_AMMONIZIONE = /\b(?:ammonizion[ei]|ammonit[oa]|ammonire|cartellino giallo)\b/;
+
+  // Toglie la parola che ha deciso il tipo, cosi' non viene presa per un
+  // cognome: "Ammonito Rosso" -> "Rosso", "Rosso Bianchi" -> "Bianchi".
+  // Nel gol taglia anche l'assist: "Gol di Menegon, assist di Conti" e' di Menegon.
+  function togliInnesco(norm, tipo) {
+    var s = norm;
+    if (tipo === 'espulsione') {
+      s = RE_ESPULSIONE.test(s) ? s.replace(RE_ESPULSIONE, ' ') : s.replace(/\brosso\b/, ' ');
+    } else if (tipo === 'ammonizione') {
+      s = RE_AMMONIZIONE.test(s) ? s.replace(RE_AMMONIZIONE, ' ') : s.replace(/\bgiallo\b/, ' ');
+    } else if (tipo === 'gol') {
+      s = s.replace(/\b(?:assist|passaggio|servito|su passaggio)\b.*$/, ' ');
+    }
+    return s.replace(/\s+/g, ' ').trim();
   }
 
   function preparaAtleti(lista) {
@@ -409,9 +428,10 @@
 
     // Gol, Ammonizione, Espulsione
     var pool = (tipo === 'gol') ? inCampo : convocati;
-    var rGioc = cercaMigliorAtleta(resto, pool, '');
+    var restoGioc = togliInnesco(resto, tipo);
+    var rGioc = cercaMigliorAtleta(restoGioc, pool, '');
     if (!rGioc.match && pool !== convocati) {
-      rGioc = cercaMigliorAtleta(resto, convocati, '');
+      rGioc = cercaMigliorAtleta(restoGioc, convocati, '');
     }
     if (rGioc.match) {
       res.playerId = String(rGioc.match.id);

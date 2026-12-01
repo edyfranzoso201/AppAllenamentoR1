@@ -163,5 +163,39 @@ t('sostituisci X con Y e doppio giallo', () => {
   assert.equal(r2.playerId, '2');
 });
 
+// Cognomi uguali alle parole del cartellino: prima "Gol Rosso" diventava
+// un'espulsione e il giocatore Rosso/Giallo non si trovava mai.
+const colori = { convocati: [
+  { id: 'r', name: 'Marco Rosso', num: 9 }, { id: 'g', name: 'Simone Giallo', num: 11 },
+  { id: 'b', name: 'Luca Bianchi', num: 5 }], avversario: 'Moncalieri' };
+colori.inCampo = colori.convocati.slice(0, 1).concat(colori.convocati.slice(2));
+colori.panchina = [colori.convocati[1]];
+
+t('cognome Rosso: gol, ammonizione ed espulsione', () => {
+  let r = GV.interpretaComando('Gol Rosso', colori);
+  assert.equal(r.tipo, 'gol'); assert.equal(r.playerId, 'r');
+  r = GV.interpretaComando('Ammonito Rosso', colori);
+  assert.equal(r.tipo, 'ammonizione'); assert.equal(r.playerId, 'r');
+  r = GV.interpretaComando('Cartellino rosso a Rosso', colori);
+  assert.equal(r.tipo, 'espulsione'); assert.equal(r.playerId, 'r');
+});
+
+t('colore da solo resta un cartellino', () => {
+  let r = GV.interpretaComando('Rosso Bianchi', colori);
+  assert.equal(r.tipo, 'espulsione'); assert.equal(r.playerId, 'b');
+  r = GV.interpretaComando('Giallo a Bianchi', colori);
+  assert.equal(r.tipo, 'ammonizione'); assert.equal(r.playerId, 'b');
+});
+
+t('cognome Giallo entra nel cambio', () => {
+  const r = GV.interpretaComando('Cambio esce Bianchi entra Giallo', colori);
+  assert.equal(r.ok, true); assert.equal(r.playerId, 'b'); assert.equal(r.playerInId, 'g');
+});
+
+t('nel gol l assist non diventa il marcatore', () => {
+  const r = GV.interpretaComando('Gol di Rossi, assist di Bianchi', opts);
+  assert.equal(r.tipo, 'gol'); assert.equal(r.playerId, '1');
+});
+
 console.log('\nTotale test superati:', n);
 // [/GEMINI-MOD]
