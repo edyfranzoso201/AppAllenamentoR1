@@ -995,16 +995,45 @@ if (req.query?.action === 'push-subscribe' && req.method === 'POST') {
   if (!pushAnnateList.some(a => String(a.id) === String(subAnnataId))) {
     return res.status(404).json({ success: false, message: 'Annata non trovata' });
   }
+  // athleteId (facoltativo): arriva solo dal link del genitore. Lega il
+  // dispositivo all'atleta, così il sollecito prima della scadenza delle
+  // assenze va solo a chi non ha ancora risposto. Un telefono può seguire più
+  // figli: si tiene una lista. Deve essere un atleta vero di quell'annata.
+  // Chi si iscrive senza athleteId (staff, bacheca, iscrizioni vecchie) resta
+  // "non legato" e riceve i promemoria generici di prima.
+  // Un athleteId non valido NON fa fallire l'iscrizione: le notifiche restano
+  // attive, solo senza legame (riceveranno i promemoria generici).
+  let subAthleteId = null;
+  if (req.body?.athleteId != null && req.body.athleteId !== '') {
+    const cand = String(req.body.athleteId).trim();
+    if (isValidId(cand) && cand.length <= 64) {
+      const annAthletes = (await kv.get(`annate:${subAnnataId}:athletes`)) || [];
+      if (Array.isArray(annAthletes) && annAthletes.some(a => a && String(a.id) === cand)) {
+        subAthleteId = cand;
+      }
+    }
+  }
   const key = `push:annata:${subAnnataId}:subs`;
   const subs = (await kv.get(key)) || [];
-  if (!subs.find(s => s.endpoint === subscription.endpoint)) {
+  const existing = subs.find(s => s.endpoint === subscription.endpoint);
+  if (!existing) {
     if (subs.length >= 2000) {
       return res.status(429).json({ success: false, message: 'Limite sottoscrizioni raggiunto' });
     }
-    subs.push(subscription);
+    // Si salvano solo i campi che servono a web-push, più la lista atleti.
+    const entry = { endpoint: subscription.endpoint, keys: subscription.keys };
+    if (subscription.expirationTime != null) entry.expirationTime = subscription.expirationTime;
+    if (subAthleteId) entry.athleteIds = [subAthleteId];
+    subs.push(entry);
     await kv.set(key, subs);
     const annateList = (await kv.get('push:annate')) || [];
     if (!annateList.includes(subAnnataId)) { annateList.push(subAnnataId); await kv.set('push:annate', annateList); }
+  } else if (subAthleteId) {
+    const ids = Array.isArray(existing.athleteIds) ? existing.athleteIds : [];
+    if (!ids.includes(subAthleteId)) {
+      existing.athleteIds = [...ids, subAthleteId].slice(-10);
+      await kv.set(key, subs);
+    }
   }
   return res.status(200).json({ success: true });
 }
@@ -2550,15 +2579,30 @@ if (req.query?.action === 'cron-remind' && req.method === 'GET') {
     console.error('❌ Errore retention archivi stagione:', archErr.message);
   }
 
-  // ── Alert 57h prima delle PARTITE (campionato/tornei) ────────────────────
-  // Rete di sicurezza per la gara: il promemoria del lunedì può essere troppo
-  // lontano da una partita del weekend. Gira ogni giorno (cron-remind 6:00 UTC):
-  // beccando la finestra ~48-72h prende la partita di domenica al run del venerdì.
+  // ── Sollecito nell'ULTIMO GIORNO UTILE per segnalare l'assenza (partite) ──
+  // Il genitore non può più cambiare la risposta quando mancano meno di 72 ore
+  // all'evento. Il client (isWithin72Hours) misura le 72 ore dalla MEZZANOTTE
+  // UTC del giorno dell'evento, senza l'ora: la scadenza è quindi
+  //   giorno evento 00:00 UTC − 72h   (domenica → giovedì 00:00 UTC).
+  // Il cron gira ogni giorno alle 6:00 UTC: si manda quando alla scadenza
+  // mancano tra 0 e 24 ore, cioè la mattina dell'ultimo giorno utile (per una
+  // partita di domenica: mercoledì). Una sola volta per partita.
+  //
+  // PRIMA: l'avviso partiva tra 72 e 48 ore prima della gara e diceva
+  // "segnala subito eventuali assenze", ma a quel punto il genitore era già
+  // bloccato.
+  //
+  // A chi va:
+  //  - dispositivi legati a un atleta (iscritti dal link del genitore): solo se
+  //    almeno uno dei loro atleti NON ha ancora una risposta per quella data;
+  //  - dispositivi non legati (staff, bacheca, iscrizioni vecchie): testo
+  //    generico come prima, perché non si sa chi siano.
+  // Il testo non contiene nomi: l'athleteId lo dichiara il telefono senza login.
   try {
     if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
       const MATCH_TYPES = ['Partita', 'Campionato', 'Torneo', 'Finale', 'Semifinale'];
       const nowMs = Date.now();
-      const H48 = 48 * 60 * 60 * 1000, H72 = 72 * 60 * 60 * 1000;
+      const H24 = 24 * 60 * 60 * 1000, H72 = 72 * 60 * 60 * 1000;
       const { default: wp } = await import('web-push');
       wp.setVapidDetails(`mailto:${process.env.VAPID_EMAIL || 'admin@gosport.app'}`, process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
 
@@ -2567,28 +2611,48 @@ if (req.query?.action === 'cron-remind' && req.method === 'GET') {
         const subs = (await kv.get(`push:annata:${aid}:subs`)) || [];
         if (!subs.length) continue;
         const events = (await kv.get(`annate:${aid}:calendarEvents`)) || {};
+        let responses = null; // letto solo se serve
+        const gone = new Set(); // endpoint scaduti (410)
         for (const [dateStr, ev] of Object.entries(events)) {
           if (!ev || !MATCH_TYPES.includes(ev.type)) continue;
-          // Data+ora evento (mezzogiorno se manca l'ora, per stare nella finestra)
-          const evMs = new Date(`${dateStr}T${ev.time && /^\d{1,2}:\d{2}/.test(ev.time) ? ev.time.slice(0,5) : '12:00'}:00`).getTime();
-          if (isNaN(evMs)) continue;
-          const delta = evMs - nowMs;
-          if (delta < H48 || delta > H72) continue; // solo finestra ~48-72h
-          const giorno = new Date(dateStr + 'T00:00:00').toLocaleDateString('it-IT', { weekday:'long', day:'numeric', month:'long' });
-          const payload = JSON.stringify({
-            title: '⚽ Partita in arrivo — conferma la presenza',
-            body: `${ev.type}${ev.note ? ' ' + ev.note : ''} ${giorno}${ev.time ? ' ore ' + ev.time : ''}. Segnala subito eventuali assenze!`,
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+          const deadlineMs = Date.parse(dateStr + 'T00:00:00Z') - H72;
+          const delta = deadlineMs - nowMs;
+          if (!(delta > 0 && delta <= H24)) continue;
+          if (!responses) responses = (await kv.get(`annate:${aid}:calendarResponses`)) || {};
+          const dayResp = responses[dateStr] || {};
+          const giorno = new Date(dateStr + 'T12:00:00Z').toLocaleDateString('it-IT', { weekday:'long', day:'numeric', month:'long', timeZone:'Europe/Rome' });
+          const evento = `${ev.type}${ev.note ? ' ' + ev.note : ''} di ${giorno}`.slice(0, 160);
+          const payloadMirato = JSON.stringify({
+            title: '⏰ Manca la tua risposta',
+            body: `${evento}: oggi è l'ultimo giorno per segnalare un'assenza. Da domani non sarà più possibile.`,
             url: '/calendario.html'
           });
-          const r = await Promise.allSettled(subs.map(s => wp.sendNotification(s, payload)));
-          const valid = subs.filter((_, i) => !(r[i].status === 'rejected' && r[i].reason?.statusCode === 410));
-          if (valid.length !== subs.length) await kv.set(`push:annata:${aid}:subs`, valid);
+          const payloadGenerico = JSON.stringify({
+            title: '⏰ Ultimo giorno per le assenze',
+            body: `${evento}: oggi è l'ultimo giorno per segnalare un'assenza.`,
+            url: '/calendario.html'
+          });
+          const targets = [];
+          for (const s of subs) {
+            if (gone.has(s.endpoint)) continue;
+            const ids = Array.isArray(s.athleteIds) ? s.athleteIds : [];
+            if (!ids.length) { targets.push([s, payloadGenerico]); continue; }
+            if (ids.some(id => !dayResp[id])) targets.push([s, payloadMirato]);
+          }
+          const r = await Promise.allSettled(targets.map(([s, p]) => wp.sendNotification(s, p)));
+          r.forEach((x, i) => { if (x.status === 'rejected' && x.reason?.statusCode === 410) gone.add(targets[i][0].endpoint); });
           totalSent += r.filter(x => x.status === 'fulfilled').length;
+        }
+        if (gone.size) {
+          // Si rilegge la lista: nel frattempo può essersi iscritto qualcuno.
+          const fresh = (await kv.get(`push:annata:${aid}:subs`)) || [];
+          await kv.set(`push:annata:${aid}:subs`, fresh.filter(s => !gone.has(s.endpoint)));
         }
       }
     }
   } catch(matchErr) {
-    console.error('❌ Errore alert 57h partita:', matchErr.message);
+    console.error('❌ Errore sollecito assenze partita:', matchErr.message);
   }
 
   return res.status(200).json({ success: true, totalSent, demoProcessed });

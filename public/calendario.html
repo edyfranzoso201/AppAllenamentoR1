@@ -4580,6 +4580,16 @@ window._showImgLightbox = function(src) {
     _swReg = reg;
     reg.pushManager.getSubscription().then(function(sub) {
       _updateBtn(Notification.permission, sub);
+      // Notifiche gia' attive: si ricorda al server di quale atleta e' questo
+      // telefono (le iscrizioni vecchie non lo sapevano). Serve al sollecito
+      // mirato a chi non ha ancora risposto. Silenzioso, se fallisce pazienza.
+      if (sub && Notification.permission === 'granted') {
+        fetch('/api/data?action=push-subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subscription: sub.toJSON(), annataId: _annataId, athleteId: _athleteId })
+        }).catch(function() {});
+      }
     });
   }).catch(function(e) { console.warn('[CalPush] SW fallito:', e); });
 
@@ -4617,7 +4627,7 @@ window._showImgLightbox = function(src) {
       await fetch('/api/data?action=push-subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subscription: sub.toJSON(), annataId: _annataId })
+        body: JSON.stringify({ subscription: sub.toJSON(), annataId: _annataId, athleteId: _athleteId })
       });
       _updateBtn('granted', sub);
       alert('✅ Notifiche attivate! Riceverai avvisi per convocazioni e promemoria.');
