@@ -225,6 +225,65 @@ async function load() {
   }
 }
 
+// Motivi dell'assenza proposti al genitore. Testi senza apostrofi né virgolette:
+// il server toglie < > " ' ` da quello che scrive un genitore non autenticato.
+const MOTIVI_ASSENZA = ['Malattia', 'Infortunio', 'Scuola / studio', 'Vacanza', 'Impegno familiare', 'Altro'];
+
+function escMotivo(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Chiede il motivo dell'assenza. Risolve con il testo scelto, o null se annullato.
+function chiediMotivoAssenza(date) {
+  return new Promise(resolve => {
+    const light = document.documentElement.classList.contains('theme-light');
+    const bg = light ? '#ffffff' : '#0f172a';
+    const fg = light ? '#0f172a' : '#e2e8f0';
+    const sub = light ? '#475569' : '#94a3b8';
+    const btnBg = light ? '#f1f5f9' : '#1e293b';
+    const border = light ? '#cbd5e1' : '#1a3a5f';
+    const dataTxt = new Date(date).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+
+    const modal = document.createElement('div');
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);display:flex;align-items:flex-start;justify-content:center;z-index:10000;padding:20px;overflow-y:auto;';
+    modal.innerHTML = `
+      <div style="background:${bg};color:${fg};padding:22px;border-radius:14px;max-width:420px;width:100%;margin:auto 0;border:1px solid ${border};box-shadow:0 10px 40px rgba(0,0,0,0.5);">
+        <h3 style="margin:0 0 4px;font-size:1.15rem;">❌ Segna assente</h3>
+        <div style="color:${sub};font-size:0.9rem;margin-bottom:16px;">${escMotivo(dataTxt)} · perché sarà assente?</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          ${MOTIVI_ASSENZA.map(m => `<button type="button" data-motivo="${escMotivo(m)}" style="background:${btnBg};color:${fg};border:1px solid ${border};border-radius:8px;padding:12px 8px;font-weight:600;font-size:0.9rem;cursor:pointer;">${escMotivo(m)}</button>`).join('')}
+        </div>
+        <div data-altro-box style="display:none;margin-top:12px;">
+          <input data-altro type="text" maxlength="60" placeholder="Scrivi il motivo (facoltativo)"
+            style="width:100%;padding:10px;border-radius:8px;border:1px solid ${border};background:${btnBg};color:${fg};font-size:0.95rem;">
+          <button type="button" data-conferma-altro style="margin-top:8px;width:100%;background:#dc2626;color:#fff;border:none;border-radius:8px;padding:11px;font-weight:700;cursor:pointer;">Conferma assenza</button>
+        </div>
+        <button type="button" data-annulla style="margin-top:14px;width:100%;background:none;color:${sub};border:1px solid ${border};border-radius:8px;padding:10px;cursor:pointer;">Annulla</button>
+      </div>`;
+
+    const chiudi = val => { modal.remove(); resolve(val); };
+    modal.addEventListener('click', e => {
+      if (e.target === modal) return chiudi(null);
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-annulla')) return chiudi(null);
+      if (b.hasAttribute('data-conferma-altro')) {
+        const txt = modal.querySelector('[data-altro]').value.replace(/[<>"'`]/g, '').trim();
+        return chiudi(txt ? 'Altro: ' + txt : 'Altro');
+      }
+      const m = b.getAttribute('data-motivo');
+      if (m === 'Altro') {
+        modal.querySelector('[data-altro-box]').style.display = 'block';
+        modal.querySelector('[data-altro]').focus();
+        return;
+      }
+      if (m) chiudi(m);
+    });
+    document.body.appendChild(modal);
+  });
+}
+
 async function markAbsence(athleteId, date, currentStatus) {
   console.log('[PRESENZA] 🔔 markAbsence chiamata!', { athleteId, date, currentStatus });
   
@@ -238,7 +297,15 @@ async function markAbsence(athleteId, date, currentStatus) {
   const newStatus = currentStatus === 'Assente' ? null : 'Assente';
   const statusText = newStatus === 'Assente' ? 'assente' : 'presente';
   
-  if (!confirm(`Confermi di voler segnare l'atleta come ${statusText} per il ${new Date(date).toLocaleDateString('it-IT')}?`)) {
+  // Assenza: la scelta del motivo fa anche da conferma. Ritorno a presente: conferma classica.
+  let motivo = null;
+  if (newStatus === 'Assente') {
+    motivo = await chiediMotivoAssenza(date);
+    if (motivo === null) {
+      console.log('[PRESENZA] ❌ Utente ha annullato');
+      return;
+    }
+  } else if (!confirm(`Confermi di voler segnare l'atleta come ${statusText} per il ${new Date(date).toLocaleDateString('it-IT')}?`)) {
     console.log('[PRESENZA] ❌ Utente ha annullato');
     return;
   }
@@ -331,13 +398,16 @@ async function markAbsence(athleteId, date, currentStatus) {
       status: newStatus || 'Presente',
       by: modifiedBy
     };
-    
+    if (motivo) newEntry.note = 'Motivo: ' + motivo;
+
     record.history.push(newEntry);
-    
+
     // Aggiorna stato corrente
     record.status = newStatus || 'Presente';
     record.lastModified = timestamp;
     record.modifiedBy = modifiedBy;
+    if (motivo) record.motivo = motivo;
+    else delete record.motivo;
     
     data.calendarResponses[date][athleteIdStr] = record;
     
@@ -360,7 +430,7 @@ async function markAbsence(athleteId, date, currentStatus) {
     }
     
     console.log('[PRESENZA] ✅ Stato salvato con successo!');
-    alert('✅ Stato aggiornato: ' + (newStatus || 'presente'));
+    alert('✅ Stato aggiornato: ' + (newStatus || 'presente') + (motivo ? ' (' + motivo + ')' : ''));
     
     // Ricarica pagina per mostrare nuovo stato
     location.reload();
@@ -862,7 +932,8 @@ visibleAthletes.forEach((a, i) => {
     // Estrai status effettivo (può essere oggetto o stringa)
     const status = statusRecord ? (statusRecord.status || statusRecord) : null;
     const hasHistory = statusRecord && statusRecord.history && statusRecord.history.length > 0;
-    
+    const motivoAss = (status === 'Assente' && statusRecord && typeof statusRecord.motivo === 'string') ? statusRecord.motivo : '';
+
     console.log('[RENDER] 📋 Status:', status, 'HasHistory:', hasHistory);
     
     const within72 = isWithin72Hours(date);
@@ -884,6 +955,7 @@ visibleAthletes.forEach((a, i) => {
         h += `
           <div style="display:flex;flex-direction:column;align-items:center;gap:5px;background:#450a0a;padding:8px;border-radius:6px;border:1px solid #450a0a;">
             <span style="color:#d90429;font-weight:bold;">❌ Assente</span>
+            ${motivoAss ? `<span style="color:#fca5a5;font-size:0.75rem;line-height:1.2;">${escMotivo(motivoAss)}</span>` : ''}
             <button class="btn btn-sm btn-success mark-presence-btn" 
                     data-athlete-id="${a.id}" 
                     data-date="${date}" 
@@ -934,7 +1006,8 @@ visibleAthletes.forEach((a, i) => {
       h += `<td class="text-center" style="position:relative;`;
 
       if (status === 'Assente') {
-        h += `background:#450a0a;color:#d90429;font-weight:bold;border-left:3px solid #d90429;">🔴 Assente`;
+        h += `background:#450a0a;color:#d90429;font-weight:bold;border-left:3px solid #d90429;"${motivoAss ? ` title="${escMotivo(motivoAss)}"` : ''}>🔴 Assente`;
+        if (motivoAss) h += `<div style="font-size:0.7rem;font-weight:500;color:#fca5a5;line-height:1.2;margin-top:2px;">${escMotivo(motivoAss)}</div>`;
       } else if (statusRecord) {
         h += `background:#052e16;color:#4ade80;font-weight:600;border-left:3px solid #16a34a;">🟢 Presente`;
       } else {
