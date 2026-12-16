@@ -953,6 +953,142 @@ if (annataId && session.isAuthenticated && !(await puoUsareAnnata(kv, session, a
   return res.status(403).json({ success: false, message: 'Accesso negato: annata non assegnata a questo utente' });
 }
 
+// ── X-GPS: collegamento con l'app Android X-GPS ───────────────────────────
+// X-GPS (app dei sensori Xseed Pro / Action Tracer) non ha un login: usa un
+// CODICE DI COLLEGAMENTO legato a una sola annata, creato qui da chi può
+// modificare i Dati Performance. Con quel codice X-GPS può solo DEPOSITARE
+// sessioni in una casella d'arrivo (annate:<id>:xgpsInbox); non legge né
+// modifica nient'altro. Le sessioni entrano nei Dati Performance solo quando
+// l'allenatore le importa da Gestione Squadra, scegliendo l'atleta.
+//   xgps-token  (sessione) GET: codice attuale · POST {regenerate|revoke}
+//   xgps-upload (codice in X-XGPS-Token) POST {sessions:[...]}
+//   xgps-inbox  (sessione) GET: casella + abbinamenti · POST {remove, pairing}
+const XGPS_INBOX_MAX = 500;
+const XGPS_METRICS = ['distanza_totale', 'tempo_totale', 'distanza_sprint', 'velocita_massima',
+  'numero_di_sprint', 'max_acc', 'max_dec'];
+const xgpsHash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+const xgpsCanEdit = (role) => ['admin', 'coachl0', 'coachl1'].includes(normalizzaRuolo(role));
+const xgpsStr = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, max);
+
+if (req.query?.action === 'xgps-upload' && req.method === 'POST') {
+  const token = String(req.headers['x-xgps-token'] || '').trim();
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) {
+    return res.status(401).json({ success: false, message: 'Codice di collegamento mancante o non valido' });
+  }
+  const link = await kv.get(`xgps:tok:${xgpsHash(token)}`);
+  if (!link || !isValidId(link.annataId)) {
+    return res.status(401).json({ success: false, message: 'Codice di collegamento non riconosciuto (rigeneralo in Sport Monitoring)' });
+  }
+  const _xl = (await kv.get('annate:list')) || [];
+  const _xa = _xl.find(a => String(a.id) === String(link.annataId));
+  if (!_xa || (_xa.societyId || null) !== (link.societyId || null)) {
+    return res.status(401).json({ success: false, message: 'Annata del codice non più disponibile' });
+  }
+  const rlKey = `ratelimit:xgps:${xgpsHash(token).slice(0, 16)}`;
+  const n = await kv.incr(rlKey);
+  if (n === 1) await kv.expire(rlKey, 3600);
+  if (n > 120) return res.status(429).json({ success: false, message: 'Troppi invii. Riprova tra un\'ora.' });
+
+  const list = Array.isArray(req.body?.sessions) ? req.body.sessions.slice(0, 50) : [];
+  const clean = [];
+  for (const s of list) {
+    if (!s || typeof s !== 'object') continue;
+    const uid = xgpsStr(s.uid, 80);
+    const date = xgpsStr(s.date, 10);
+    if (!/^[A-Za-z0-9_.:-]{4,80}$/.test(uid) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const time = /^\d{2}:\d{2}$/.test(xgpsStr(s.time, 5)) ? xgpsStr(s.time, 5) : '';
+    const metrics = {};
+    for (const k of XGPS_METRICS) {
+      const v = Number(s.metrics?.[k]);
+      if (Number.isFinite(v) && Math.abs(v) < 1e6) metrics[k] = Math.round(v * 100) / 100;
+    }
+    if (!Object.keys(metrics).length) continue;
+    clean.push({
+      uid, date, time, metrics,
+      sensorId: xgpsStr(s.sensorId, 40),
+      sensorName: xgpsStr(s.sensorName, 60),
+      sensorKind: xgpsStr(s.sensorKind, 30),
+      receivedAt: new Date().toISOString(),
+    });
+  }
+  const inboxKey = `annate:${link.annataId}:xgpsInbox`;
+  const inbox = (await kv.get(inboxKey)) || [];
+  const known = new Set(inbox.map(i => i.uid));
+  const importedKey = `annate:${link.annataId}:xgpsImported`;
+  const imported = new Set((await kv.get(importedKey)) || []);
+  let added = 0;
+  for (const c of clean) {
+    if (known.has(c.uid) || imported.has(c.uid)) continue;
+    inbox.push(c); known.add(c.uid); added++;
+  }
+  if (added) await kv.set(inboxKey, inbox.slice(-XGPS_INBOX_MAX));
+  return res.status(200).json({ success: true, received: clean.length, added, duplicates: clean.length - added });
+}
+
+if (req.query?.action === 'xgps-token' || req.query?.action === 'xgps-inbox') {
+  if (!session.isAuthenticated || !xgpsCanEdit(session.role)) {
+    return res.status(403).json({ success: false, message: 'Permesso negato' });
+  }
+  if (!annataId) return res.status(400).json({ success: false, message: 'Annata mancante' });
+  const tokKey = `annate:${annataId}:xgpsToken`;
+
+  if (req.query.action === 'xgps-token') {
+    if (req.method === 'GET') {
+      const cur = await kv.get(tokKey);
+      return res.status(200).json({ success: true, token: cur?.token || '', createdAt: cur?.createdAt || '' });
+    }
+    if (req.method === 'POST') {
+      const cur = await kv.get(tokKey);
+      if (cur?.token) await kv.del(`xgps:tok:${xgpsHash(cur.token)}`);
+      if (req.body?.revoke) {
+        await kv.del(tokKey);
+        return res.status(200).json({ success: true, token: '' });
+      }
+      const token = crypto.randomBytes(18).toString('base64url');
+      const createdAt = new Date().toISOString();
+      await kv.set(`xgps:tok:${xgpsHash(token)}`, { annataId, societyId: session.societyId, createdAt });
+      await kv.set(tokKey, { token, createdAt, createdBy: session.username });
+      return res.status(200).json({ success: true, token, createdAt });
+    }
+  }
+
+  if (req.query.action === 'xgps-inbox') {
+    const inboxKey = `annate:${annataId}:xgpsInbox`;
+    const pairKey = `annate:${annataId}:xgpsPairing`;
+    if (req.method === 'GET') {
+      const [inbox, pairing] = await Promise.all([kv.get(inboxKey), kv.get(pairKey)]);
+      return res.status(200).json({ success: true, inbox: inbox || [], pairing: pairing || {} });
+    }
+    if (req.method === 'POST') {
+      const body = req.body || {};
+      if (body.pairing && typeof body.pairing === 'object') {
+        const pairing = (await kv.get(pairKey)) || {};
+        for (const [sid, aid] of Object.entries(body.pairing).slice(0, 200)) {
+          const k = xgpsStr(sid, 40);
+          if (!k) continue;
+          if (aid === null || aid === '') delete pairing[k];
+          else pairing[k] = xgpsStr(aid, 60);
+        }
+        await kv.set(pairKey, pairing);
+      }
+      if (Array.isArray(body.remove) && body.remove.length) {
+        const rm = new Set(body.remove.map(u => String(u)));
+        const inbox = (await kv.get(inboxKey)) || [];
+        await kv.set(inboxKey, inbox.filter(i => !rm.has(String(i.uid))));
+        // Ricorda gli uid importati/scartati: un nuovo invio dallo stesso
+        // telefono non li rimette nella casella.
+        if (body.markImported !== false) {
+          const importedKey = `annate:${annataId}:xgpsImported`;
+          const imp = (await kv.get(importedKey)) || [];
+          await kv.set(importedKey, [...imp, ...rm].slice(-2000));
+        }
+      }
+      return res.status(200).json({ success: true });
+    }
+  }
+  return res.status(405).json({ success: false, message: 'Metodo non consentito' });
+}
+
 // ── PARENT-SIGN: firma per il link genitore ────────────────────────────────
 // Il coach autenticato chiede la firma HMAC dell'annata corrente, che poi
 // inserisce nel link condiviso con i genitori (&psig=...). Solo autenticati:

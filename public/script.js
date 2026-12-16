@@ -209,6 +209,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (importBtn) importBtn.style.display = 'none';
             const importFormat = document.getElementById('gps-import-format');
             if (importFormat) importFormat.style.display = 'none';
+            const xgpsBtn = document.getElementById('xgps-import-btn');
+            if (xgpsBtn) xgpsBtn.style.display = 'none';
         }
 
         // --- EDIT GENERALE: nasconde tutti i pulsanti di modifica/salvataggio/eliminazione ---
@@ -6084,6 +6086,178 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         );
     });
+    // ── X-GPS: importazione sessioni dai sensori (Xseed Pro / Action Tracer) ──
+    // X-GPS deposita le metriche in una casella d'arrivo dell'annata (api/data.js,
+    // azioni xgps-*). Qui l'allenatore abbina ogni sensore a un atleta (l'abbinamento
+    // resta salvato) e porta le sessioni scelte nei Dati Performance.
+    const _xgpsHeaders = (json) => {
+        const h = {
+            'X-Society-Id': sessionStorage.getItem('gosport_society_id') || '',
+            'X-Annata-Id': sessionStorage.getItem('gosport_current_annata') || '',
+            'X-Auth-Session': sessionStorage.getItem('gosport_session_token') || ''
+        };
+        if (json) h['Content-Type'] = 'application/json';
+        return h;
+    };
+    const _xgpsEsc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    let _xgpsModal = null, _xgpsInbox = [], _xgpsPairing = {};
+    function _xgpsEnsureModal() {
+        if (_xgpsModal) return _xgpsModal;
+        const div = document.createElement('div');
+        div.innerHTML = `<div class="modal fade" id="xgpsModal" tabindex="-1"><div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title"><i class="bi bi-broadcast"></i> Importa da X-GPS</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+              <div class="border rounded p-2 mb-3 small">
+                <strong>Codice di collegamento per l'app X-GPS</strong> (vale solo per questa annata):
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+                  <code id="xgps-token" class="fs-6 user-select-all">—</code>
+                  <button class="btn btn-sm btn-outline-secondary" id="xgps-token-copy"><i class="bi bi-clipboard"></i> Copia</button>
+                  <button class="btn btn-sm btn-outline-primary" id="xgps-token-new"><i class="bi bi-arrow-repeat"></i> Genera nuovo</button>
+                  <button class="btn btn-sm btn-outline-danger" id="xgps-token-revoke"><i class="bi bi-x-circle"></i> Disattiva</button>
+                </div>
+                <div class="text-muted mt-1">In X-GPS: Impostazioni Sport Monitoring → incolla il codice. Generando un nuovo codice il vecchio smette di funzionare.</div>
+              </div>
+              <div id="xgps-msg" class="small mb-2"></div>
+              <div class="table-responsive"><table class="table table-sm align-middle">
+                <thead><tr><th><input type="checkbox" id="xgps-all" checked></th><th>Data</th><th>Sensore</th><th>Dist. (m)</th><th>Tempo (min)</th><th>Sprint (m)</th><th>Vel. max (km/h)</th><th>N. sprint</th><th>Acc/Dec</th><th>Atleta</th><th>Tipo</th></tr></thead>
+                <tbody id="xgps-rows"></tbody></table></div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-outline-danger me-auto" id="xgps-discard">Scarta selezionate</button>
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Chiudi</button>
+              <button class="btn btn-primary-custom" id="xgps-do-import"><i class="bi bi-box-arrow-in-down"></i> Importa selezionate</button>
+            </div></div></div></div>`;
+        document.body.appendChild(div.firstElementChild);
+        _xgpsModal = new bootstrap.Modal(document.getElementById('xgpsModal'));
+        document.getElementById('xgps-all').addEventListener('change', (e) => {
+            document.querySelectorAll('.xgps-sel').forEach(cb => { cb.checked = e.target.checked; });
+        });
+        document.getElementById('xgps-token-copy').addEventListener('click', () => {
+            const t = document.getElementById('xgps-token').textContent;
+            if (t && t !== '—' && navigator.clipboard) navigator.clipboard.writeText(t);
+        });
+        document.getElementById('xgps-token-new').addEventListener('click', async () => {
+            if (document.getElementById('xgps-token').textContent !== '—' &&
+                !confirm('Generare un nuovo codice? Quello attuale smetterà di funzionare sui telefoni con X-GPS.')) return;
+            await _xgpsTokenPost({ regenerate: true });
+        });
+        document.getElementById('xgps-token-revoke').addEventListener('click', async () => {
+            if (!confirm('Disattivare il codice? X-GPS non potrà più inviare sessioni finché non ne generi uno nuovo.')) return;
+            await _xgpsTokenPost({ revoke: true });
+        });
+        document.getElementById('xgps-do-import').addEventListener('click', _xgpsImport);
+        document.getElementById('xgps-discard').addEventListener('click', _xgpsDiscard);
+        return _xgpsModal;
+    }
+    async function _xgpsTokenPost(body) {
+        try {
+            const r = await fetch('/api/data?action=xgps-token', { method: 'POST', headers: _xgpsHeaders(true), body: JSON.stringify(body) });
+            const d = await r.json();
+            if (!r.ok || !d.success) throw new Error(d.message || r.status);
+            document.getElementById('xgps-token').textContent = d.token || '—';
+        } catch (err) { _xgpsMsg('Errore codice: ' + err.message, true); }
+    }
+    function _xgpsMsg(text, isErr) {
+        const el = document.getElementById('xgps-msg');
+        if (el) { el.textContent = text || ''; el.className = 'small mb-2 ' + (isErr ? 'text-danger' : 'text-success'); }
+    }
+    function _xgpsRender() {
+        const tbody = document.getElementById('xgps-rows');
+        const players = athletes.filter(a => !a.isStaff).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        if (!_xgpsInbox.length) {
+            tbody.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-3">Nessuna sessione in arrivo da X-GPS.</td></tr>';
+            return;
+        }
+        const sorted = [..._xgpsInbox].sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+        tbody.innerHTML = sorted.map(s => {
+            const m = s.metrics || {};
+            const paired = _xgpsPairing[s.sensorId] || '';
+            const opts = '<option value="">— scegli —</option>' + players.map(p =>
+                `<option value="${_xgpsEsc(p.id)}"${String(p.id) === String(paired) ? ' selected' : ''}>${_xgpsEsc(p.name)}</option>`).join('');
+            const v = (k) => (m[k] == null ? '' : _xgpsEsc(m[k]));
+            return `<tr data-uid="${_xgpsEsc(s.uid)}">
+                <td><input type="checkbox" class="xgps-sel" checked></td>
+                <td class="text-nowrap">${_xgpsEsc(new Date(s.date).toLocaleDateString('it-IT'))} ${_xgpsEsc(s.time)}</td>
+                <td class="small">${_xgpsEsc(s.sensorName || s.sensorId)}<br><span class="text-muted">${_xgpsEsc(s.sensorKind)}</span></td>
+                <td>${v('distanza_totale')}</td><td>${v('tempo_totale')}</td><td>${v('distanza_sprint')}</td>
+                <td>${v('velocita_massima')}</td><td>${v('numero_di_sprint')}</td><td>${v('max_acc')} / ${v('max_dec')}</td>
+                <td><select class="form-select form-select-sm xgps-athlete" style="min-width:150px">${opts}</select></td>
+                <td><select class="form-select form-select-sm xgps-tipo"><option>Allenamento</option><option>Partita</option><option>Individual</option></select></td>
+            </tr>`;
+        }).join('');
+    }
+    async function _xgpsOpen() {
+        _xgpsEnsureModal().show();
+        _xgpsMsg('Caricamento…');
+        try {
+            const [rt, ri] = await Promise.all([
+                fetch('/api/data?action=xgps-token', { headers: _xgpsHeaders() }),
+                fetch('/api/data?action=xgps-inbox', { headers: _xgpsHeaders() })
+            ]);
+            const dt = await rt.json(), di = await ri.json();
+            if (!ri.ok || !di.success) throw new Error(di.message || ri.status);
+            document.getElementById('xgps-token').textContent = (dt && dt.token) || '—';
+            _xgpsInbox = di.inbox || [];
+            _xgpsPairing = di.pairing || {};
+            _xgpsRender();
+            _xgpsMsg(_xgpsInbox.length ? `${_xgpsInbox.length} sessioni in arrivo.` : '');
+        } catch (err) { _xgpsMsg('Errore caricamento: ' + err.message, true); }
+    }
+    function _xgpsSelectedRows() {
+        return [...document.querySelectorAll('#xgps-rows tr[data-uid]')].filter(tr => tr.querySelector('.xgps-sel')?.checked);
+    }
+    async function _xgpsInboxPost(body) {
+        const r = await fetch('/api/data?action=xgps-inbox', { method: 'POST', headers: _xgpsHeaders(true), body: JSON.stringify(body) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.success) throw new Error(d.message || r.status);
+    }
+    async function _xgpsImport() {
+        const rows = _xgpsSelectedRows();
+        if (!rows.length) { _xgpsMsg('Seleziona almeno una sessione.', true); return; }
+        const missing = rows.filter(tr => !tr.querySelector('.xgps-athlete').value);
+        if (missing.length) { _xgpsMsg(`Scegli l'atleta per ${missing.length} sessioni selezionate.`, true); return; }
+        const pairing = {}, done = [];
+        let seq = 0;
+        rows.forEach(tr => {
+            const s = _xgpsInbox.find(x => String(x.uid) === tr.dataset.uid);
+            if (!s) return;
+            const athleteId = tr.querySelector('.xgps-athlete').value;
+            const m = s.metrics || {};
+            const rec = { id: String(Date.now() + (seq++)), data_di_registrazione: s.date, tipo_sessione: tr.querySelector('.xgps-tipo').value };
+            if (s.time) rec.ora_registrazione = s.time;
+            ['distanza_totale', 'tempo_totale', 'distanza_sprint', 'velocita_massima', 'numero_di_sprint', 'max_acc', 'max_dec']
+                .forEach(k => { if (m[k] != null && m[k] !== '') rec[k] = Number(m[k]); });
+            if (rec.distanza_totale > 0 && rec.tempo_totale > 0) rec.distanza_per_minuto = parseFloat((rec.distanza_totale / rec.tempo_totale).toFixed(2));
+            rec.note = `Importato da X-GPS (${s.sensorName || s.sensorId})`;
+            if (!gpsData[athleteId]) gpsData[athleteId] = {};
+            if (!gpsData[athleteId][s.date]) gpsData[athleteId][s.date] = [];
+            gpsData[athleteId][s.date].push(rec);
+            if (s.sensorId) pairing[s.sensorId] = athleteId;
+            done.push(s.uid);
+        });
+        _xgpsMsg('Salvataggio…');
+        const ok = await saveData();
+        if (!ok) { _xgpsMsg('Salvataggio non riuscito: ' + (saveData.lastError || 'errore') + '. Le sessioni restano in arrivo.', true); return; }
+        try { await _xgpsInboxPost({ remove: done, pairing }); } catch (err) { _xgpsMsg('Importate, ma la casella non è stata aggiornata: ' + err.message, true); }
+        Object.assign(_xgpsPairing, pairing);
+        _xgpsInbox = _xgpsInbox.filter(s => !done.includes(s.uid));
+        updateAllUI();
+        _xgpsRender();
+        _xgpsMsg(`${done.length} sessioni importate nei Dati Performance.`);
+    }
+    async function _xgpsDiscard() {
+        const rows = _xgpsSelectedRows();
+        if (!rows.length) return;
+        if (!confirm(`Scartare ${rows.length} sessioni? Non verranno importate.`)) return;
+        const uids = rows.map(tr => tr.dataset.uid);
+        try {
+            await _xgpsInboxPost({ remove: uids });
+            _xgpsInbox = _xgpsInbox.filter(s => !uids.includes(String(s.uid)));
+            _xgpsRender();
+            _xgpsMsg(`${uids.length} sessioni scartate.`);
+        } catch (err) { _xgpsMsg('Errore: ' + err.message, true); }
+    }
+    document.getElementById('xgps-import-btn')?.addEventListener('click', _xgpsOpen);
     elements.performanceSelectorsContainer.addEventListener('change', (e) => {
         if (!e.target.matches('.athlete-selector, .date-selector')) return;
         const index = parseInt(e.target.dataset.index);
