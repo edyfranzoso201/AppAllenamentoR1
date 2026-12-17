@@ -963,12 +963,34 @@ if (annataId && session.isAuthenticated && !(await puoUsareAnnata(kv, session, a
 //   xgps-token  (sessione) GET: codice attuale · POST {regenerate|revoke}
 //   xgps-upload (codice in X-XGPS-Token) POST {sessions:[...]}
 //   xgps-inbox  (sessione) GET: casella + abbinamenti · POST {remove, pairing}
+//   xgps-pin    (sessione) POST: codice breve di 6 cifre, valido 10 minuti e
+//               una sola volta, che X-GPS scambia con il codice lungo
+//   xgps-claim  (pubblico, limite per IP) POST {pin}: restituisce il codice lungo
 const XGPS_INBOX_MAX = 500;
 const XGPS_METRICS = ['distanza_totale', 'tempo_totale', 'distanza_sprint', 'velocita_massima',
   'numero_di_sprint', 'max_acc', 'max_dec'];
 const xgpsHash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 const xgpsCanEdit = (role) => ['admin', 'coachl0', 'coachl1'].includes(normalizzaRuolo(role));
 const xgpsStr = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, max);
+
+if (req.query?.action === 'xgps-claim' && req.method === 'POST') {
+  // Il codice breve si digita a mano sul telefono: 6 cifre, 10 minuti, uso
+  // singolo, e al massimo 10 tentativi ogni 10 minuti per IP.
+  const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'noip';
+  const rlKey = `ratelimit:xgpsclaim:${xgpsHash(ip).slice(0, 16)}`;
+  const n = await kv.incr(rlKey);
+  if (n === 1) await kv.expire(rlKey, 600);
+  if (n > 10) return res.status(429).json({ success: false, message: 'Troppi tentativi. Riprova tra 10 minuti.' });
+  const pin = String(req.body?.pin || '').replace(/\D/g, '');
+  if (!/^\d{6}$/.test(pin)) return res.status(400).json({ success: false, message: 'Il codice deve avere 6 cifre' });
+  const pinKey = `xgps:pin:${pin}`;
+  const rec = await kv.get(pinKey);
+  if (!rec?.token) return res.status(404).json({ success: false, message: 'Codice scaduto o errato: generane uno nuovo in Sport Monitoring' });
+  await kv.del(pinKey);
+  const link = await kv.get(`xgps:tok:${xgpsHash(rec.token)}`);
+  if (!link) return res.status(404).json({ success: false, message: 'Collegamento disattivato: generane uno nuovo in Sport Monitoring' });
+  return res.status(200).json({ success: true, token: rec.token });
+}
 
 if (req.query?.action === 'xgps-upload' && req.method === 'POST') {
   const token = String(req.headers['x-xgps-token'] || '').trim();
@@ -1025,7 +1047,7 @@ if (req.query?.action === 'xgps-upload' && req.method === 'POST') {
   return res.status(200).json({ success: true, received: clean.length, added, duplicates: clean.length - added });
 }
 
-if (req.query?.action === 'xgps-token' || req.query?.action === 'xgps-inbox') {
+if (['xgps-token', 'xgps-inbox', 'xgps-pin'].includes(req.query?.action)) {
   if (!session.isAuthenticated || !xgpsCanEdit(session.role)) {
     return res.status(403).json({ success: false, message: 'Permesso negato' });
   }
@@ -1050,6 +1072,25 @@ if (req.query?.action === 'xgps-token' || req.query?.action === 'xgps-inbox') {
       await kv.set(tokKey, { token, createdAt, createdBy: session.username });
       return res.status(200).json({ success: true, token, createdAt });
     }
+  }
+
+  if (req.query.action === 'xgps-pin' && req.method === 'POST') {
+    // Se l'annata non ha ancora un codice lungo lo crea; il codice breve rimanda
+    // a quello, quindi i telefoni già collegati continuano a funzionare.
+    let cur = await kv.get(tokKey);
+    if (!cur?.token) {
+      const token = crypto.randomBytes(18).toString('base64url');
+      cur = { token, createdAt: new Date().toISOString(), createdBy: session.username };
+      await kv.set(`xgps:tok:${xgpsHash(token)}`, { annataId, societyId: session.societyId, createdAt: cur.createdAt });
+      await kv.set(tokKey, cur);
+    }
+    let pin = '';
+    for (let i = 0; i < 5 && !pin; i++) {
+      const p = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      if (await kv.set(`xgps:pin:${p}`, { token: cur.token }, { nx: true, ex: 600 })) pin = p;
+    }
+    if (!pin) return res.status(503).json({ success: false, message: 'Riprova' });
+    return res.status(200).json({ success: true, pin, expiresIn: 600, token: cur.token });
   }
 
   if (req.query.action === 'xgps-inbox') {

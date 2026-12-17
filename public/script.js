@@ -6108,14 +6108,25 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="modal-header"><h5 class="modal-title"><i class="bi bi-broadcast"></i> Importa da X-GPS</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
             <div class="modal-body">
               <div class="border rounded p-2 mb-3 small">
-                <strong>Codice di collegamento per l'app X-GPS</strong> (vale solo per questa annata):
+                <strong>Collega il telefono con X-GPS</strong>
                 <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
-                  <code id="xgps-token" class="fs-6 user-select-all">—</code>
-                  <button class="btn btn-sm btn-outline-secondary" id="xgps-token-copy"><i class="bi bi-clipboard"></i> Copia</button>
-                  <button class="btn btn-sm btn-outline-primary" id="xgps-token-new"><i class="bi bi-arrow-repeat"></i> Genera nuovo</button>
-                  <button class="btn btn-sm btn-outline-danger" id="xgps-token-revoke"><i class="bi bi-x-circle"></i> Disattiva</button>
+                  <button class="btn btn-sm btn-primary-custom" id="xgps-pin-new"><i class="bi bi-phone"></i> Mostra codice di 6 cifre</button>
+                  <a class="btn btn-sm btn-outline-primary d-none" id="xgps-open-app"><i class="bi bi-box-arrow-up-right"></i> Apri in X-GPS (se sei sul telefono)</a>
                 </div>
-                <div class="text-muted mt-1">In X-GPS: Impostazioni Sport Monitoring → incolla il codice. Generando un nuovo codice il vecchio smette di funzionare.</div>
+                <div id="xgps-pin-box" class="mt-2 d-none">
+                  <span id="xgps-pin" class="fw-bold" style="font-size:2rem;letter-spacing:.35em;font-family:monospace">——————</span>
+                  <span id="xgps-pin-timer" class="text-muted ms-2"></span>
+                </div>
+                <div class="text-muted mt-1">In X-GPS tocca <em>Sport Monitoring</em>, scrivi le 6 cifre e premi Salva. Il codice vale 10 minuti e una sola volta.</div>
+                <details class="mt-2"><summary class="text-muted">Codice lungo (avanzato)</summary>
+                  <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+                    <code id="xgps-token" class="fs-6 user-select-all">—</code>
+                    <button class="btn btn-sm btn-outline-secondary" id="xgps-token-copy"><i class="bi bi-clipboard"></i> Copia</button>
+                    <button class="btn btn-sm btn-outline-primary" id="xgps-token-new"><i class="bi bi-arrow-repeat"></i> Genera nuovo</button>
+                    <button class="btn btn-sm btn-outline-danger" id="xgps-token-revoke"><i class="bi bi-x-circle"></i> Disattiva</button>
+                  </div>
+                  <div class="text-muted mt-1">Generando un nuovo codice lungo, i telefoni già collegati smettono di inviare finché non li ricolleghi.</div>
+                </details>
               </div>
               <div id="xgps-msg" class="small mb-2"></div>
               <div class="table-responsive"><table class="table table-sm align-middle">
@@ -6145,6 +6156,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!confirm('Disattivare il codice? X-GPS non potrà più inviare sessioni finché non ne generi uno nuovo.')) return;
             await _xgpsTokenPost({ revoke: true });
         });
+        document.getElementById('xgps-pin-new').addEventListener('click', _xgpsPinNew);
         document.getElementById('xgps-do-import').addEventListener('click', _xgpsImport);
         document.getElementById('xgps-discard').addEventListener('click', _xgpsDiscard);
         return _xgpsModal;
@@ -6154,7 +6166,40 @@ document.addEventListener('DOMContentLoaded', () => {
             const r = await fetch('/api/data?action=xgps-token', { method: 'POST', headers: _xgpsHeaders(true), body: JSON.stringify(body) });
             const d = await r.json();
             if (!r.ok || !d.success) throw new Error(d.message || r.status);
-            document.getElementById('xgps-token').textContent = d.token || '—';
+            _xgpsSetToken(d.token);
+        } catch (err) { _xgpsMsg('Errore codice: ' + err.message, true); }
+    }
+    let _xgpsPinTimer = null;
+    function _xgpsSetToken(token) {
+        document.getElementById('xgps-token').textContent = token || '—';
+        const a = document.getElementById('xgps-open-app');
+        if (token) {
+            a.href = 'xgps://pair?t=' + encodeURIComponent(token) + '&u=' + encodeURIComponent(location.origin);
+            a.classList.remove('d-none');
+        } else {
+            a.removeAttribute('href');
+            a.classList.add('d-none');
+        }
+    }
+    async function _xgpsPinNew() {
+        try {
+            const r = await fetch('/api/data?action=xgps-pin', { method: 'POST', headers: _xgpsHeaders(true), body: '{}' });
+            const d = await r.json();
+            if (!r.ok || !d.success) throw new Error(d.message || r.status);
+            _xgpsSetToken(d.token);
+            document.getElementById('xgps-pin').textContent = d.pin;
+            document.getElementById('xgps-pin-box').classList.remove('d-none');
+            const end = Date.now() + (d.expiresIn || 600) * 1000;
+            clearInterval(_xgpsPinTimer);
+            const tick = () => {
+                const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+                const el = document.getElementById('xgps-pin-timer');
+                if (!el) return clearInterval(_xgpsPinTimer);
+                el.textContent = left ? `scade tra ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'scaduto: generane un altro';
+                if (!left) { clearInterval(_xgpsPinTimer); document.getElementById('xgps-pin').textContent = '——————'; }
+            };
+            tick();
+            _xgpsPinTimer = setInterval(tick, 1000);
         } catch (err) { _xgpsMsg('Errore codice: ' + err.message, true); }
     }
     function _xgpsMsg(text, isErr) {
@@ -6196,7 +6241,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ]);
             const dt = await rt.json(), di = await ri.json();
             if (!ri.ok || !di.success) throw new Error(di.message || ri.status);
-            document.getElementById('xgps-token').textContent = (dt && dt.token) || '—';
+            _xgpsSetToken(dt && dt.token);
             _xgpsInbox = di.inbox || [];
             _xgpsPairing = di.pairing || {};
             _xgpsRender();
