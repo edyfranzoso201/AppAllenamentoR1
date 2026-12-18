@@ -5,6 +5,25 @@ graphify-out/
 backups/
 CLAUDE.md
 .claude/
+GEMINI.md
+GEMINI_CHANGELOG.md
 node_modules/
 .playwright-mcp/
 dev.ps1
+
+.env*
+
+# File di lavoro locali (non vanno nel repository)
+/*.png
+public/*Prospettiva.jpg
+docs/*.xlsx
+docs/SCHEMA_APP.md
+docs/genera_ppt.py
+docs/guida-sport-monitoring.html
+docs/schema_app_presentazione.*
+docs/superpowers/plans/2026-07-14-filtro-cancellazione-stagione-calcistica.md
+docs/superpowers/plans/2026-07-14-restore-archivio-stagione.md
+docs/superpowers/plans/2026-07-28-lavagna-tattica.md
+docs/superpowers/specs/2026-06-05-gps-import-design.md
+docs/superpowers/specs/2026-07-28-lavagna-tattica-design.md
+replica/
