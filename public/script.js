@@ -6130,7 +6130,7 @@ document.addEventListener('DOMContentLoaded', () => {
               </div>
               <div id="xgps-msg" class="small mb-2"></div>
               <div class="table-responsive"><table class="table table-sm align-middle">
-                <thead><tr><th><input type="checkbox" id="xgps-all" checked></th><th>Data</th><th>Sensore</th><th>Dist. (m)</th><th>Tempo (min)</th><th>Sprint (m)</th><th>Vel. max (km/h)</th><th>N. sprint</th><th>Acc/Dec</th><th>Atleta</th><th>Tipo</th></tr></thead>
+                <thead><tr><th><input type="checkbox" id="xgps-all" checked></th><th>Data</th><th>Sensore</th><th>Dist. (m)</th><th>Tempo (min)</th><th>Sprint (m)</th><th>Vel. max (km/h)</th><th>N. sprint</th><th>Acc/Dec</th><th>Pass. SX/DX</th><th>Tiri SX/DX</th><th>Atleta</th><th>Tipo</th></tr></thead>
                 <tbody id="xgps-rows"></tbody></table></div>
             </div>
             <div class="modal-footer">
@@ -6210,7 +6210,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const tbody = document.getElementById('xgps-rows');
         const players = athletes.filter(a => !a.isStaff).sort((a, b) => String(a.name).localeCompare(String(b.name)));
         if (!_xgpsInbox.length) {
-            tbody.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-3">Nessuna sessione in arrivo da X-GPS.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="13" class="text-center text-muted py-3">Nessuna sessione in arrivo da X-GPS.</td></tr>';
             return;
         }
         const sorted = [..._xgpsInbox].sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
@@ -6220,14 +6220,19 @@ document.addEventListener('DOMContentLoaded', () => {
             const opts = '<option value="">— scegli —</option>' + players.map(p =>
                 `<option value="${_xgpsEsc(p.id)}"${String(p.id) === String(paired) ? ' selected' : ''}>${_xgpsEsc(p.name)}</option>`).join('');
             const v = (k) => (m[k] == null ? '' : _xgpsEsc(m[k]));
+            const pair = (a, b) => (m[a] == null && m[b] == null) ? '' : `${v(a) || '–'} / ${v(b) || '–'}`;
+            const accDec = (m.max_acc == null && m.max_dec == null) ? '' : `${v('max_acc')} / ${v('max_dec')}`;
+            const tipo = s.tipo === 'Partita' ? 'Partita' : 'Allenamento';
+            const tipoOpts = ['Allenamento', 'Partita', 'Individual'].map(t => `<option${t === tipo ? ' selected' : ''}>${t}</option>`).join('');
             return `<tr data-uid="${_xgpsEsc(s.uid)}">
                 <td><input type="checkbox" class="xgps-sel" checked></td>
                 <td class="text-nowrap">${_xgpsEsc(new Date(s.date).toLocaleDateString('it-IT'))} ${_xgpsEsc(s.time)}</td>
                 <td class="small">${_xgpsEsc(s.sensorName || s.sensorId)}<br><span class="text-muted">${_xgpsEsc(s.sensorKind)}</span></td>
                 <td>${v('distanza_totale')}</td><td>${v('tempo_totale')}</td><td>${v('distanza_sprint')}</td>
-                <td>${v('velocita_massima')}</td><td>${v('numero_di_sprint')}</td><td>${v('max_acc')} / ${v('max_dec')}</td>
+                <td>${v('velocita_massima')}</td><td>${v('numero_di_sprint')}</td><td>${accDec}</td>
+                <td>${pair('passaggi_piede_sinistro', 'passaggi_piede_destro')}</td><td>${pair('tiri_piede_sx', 'tiri_piede_dx')}</td>
                 <td><select class="form-select form-select-sm xgps-athlete" style="min-width:150px">${opts}</select></td>
-                <td><select class="form-select form-select-sm xgps-tipo"><option>Allenamento</option><option>Partita</option><option>Individual</option></select></td>
+                <td><select class="form-select form-select-sm xgps-tipo">${tipoOpts}</select></td>
             </tr>`;
         }).join('');
     }
@@ -6270,7 +6275,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const m = s.metrics || {};
             const rec = { id: String(Date.now() + (seq++)), data_di_registrazione: s.date, tipo_sessione: tr.querySelector('.xgps-tipo').value };
             if (s.time) rec.ora_registrazione = s.time;
-            ['distanza_totale', 'tempo_totale', 'distanza_sprint', 'velocita_massima', 'numero_di_sprint', 'max_acc', 'max_dec']
+            ['distanza_totale', 'tempo_totale', 'distanza_sprint', 'velocita_massima', 'numero_di_sprint', 'max_acc', 'max_dec',
+             'passaggi_piede_sinistro', 'passaggi_piede_destro', 'tiri_piede_sx', 'tiri_piede_dx']
                 .forEach(k => { if (m[k] != null && m[k] !== '') rec[k] = Number(m[k]); });
             if (rec.distanza_totale > 0 && rec.tempo_totale > 0) rec.distanza_per_minuto = parseFloat((rec.distanza_totale / rec.tempo_totale).toFixed(2));
             rec.note = `Importato da X-GPS (${s.sensorName || s.sensorId})`;

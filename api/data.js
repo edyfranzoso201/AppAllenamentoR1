@@ -967,8 +967,11 @@ if (annataId && session.isAuthenticated && !(await puoUsareAnnata(kv, session, a
 //               una sola volta, che X-GPS scambia con il codice lungo
 //   xgps-claim  (pubblico, limite per IP) POST {pin}: restituisce il codice lungo
 const XGPS_INBOX_MAX = 500;
+// Pettorina: corsa e velocità. Parastinchi: passaggi e tiri per piede (campi già
+// presenti nei Dati Performance). Ogni sensore arriva come riga a sé, con il suo atleta.
 const XGPS_METRICS = ['distanza_totale', 'tempo_totale', 'distanza_sprint', 'velocita_massima',
-  'numero_di_sprint', 'max_acc', 'max_dec'];
+  'numero_di_sprint', 'max_acc', 'max_dec',
+  'passaggi_piede_sinistro', 'passaggi_piede_destro', 'tiri_piede_sx', 'tiri_piede_dx'];
 const xgpsHash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 const xgpsCanEdit = (role) => ['admin', 'coachl0', 'coachl1'].includes(normalizzaRuolo(role));
 const xgpsStr = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, max);
@@ -1030,6 +1033,7 @@ if (req.query?.action === 'xgps-upload' && req.method === 'POST') {
       sensorId: xgpsStr(s.sensorId, 40),
       sensorName: xgpsStr(s.sensorName, 60),
       sensorKind: xgpsStr(s.sensorKind, 30),
+      ...(['Partita', 'Allenamento'].includes(s.tipo) ? { tipo: s.tipo } : {}),
       receivedAt: new Date().toISOString(),
     });
   }
@@ -1038,13 +1042,20 @@ if (req.query?.action === 'xgps-upload' && req.method === 'POST') {
   const known = new Set(inbox.map(i => i.uid));
   const importedKey = `annate:${link.annataId}:xgpsImported`;
   const imported = new Set((await kv.get(importedKey)) || []);
-  let added = 0;
+  let added = 0, updated = 0;
   for (const c of clean) {
-    if (known.has(c.uid) || imported.has(c.uid)) continue;
+    if (imported.has(c.uid)) continue;
+    if (known.has(c.uid)) {
+      // Ancora in casella (non importata): X-GPS la rimanda aggiornata, per es.
+      // quando il secondo parastinco viene scaricato dopo il primo.
+      const i = inbox.findIndex(x => x.uid === c.uid);
+      if (i >= 0 && JSON.stringify(inbox[i].metrics) !== JSON.stringify(c.metrics)) { inbox[i] = c; updated++; }
+      continue;
+    }
     inbox.push(c); known.add(c.uid); added++;
   }
-  if (added) await kv.set(inboxKey, inbox.slice(-XGPS_INBOX_MAX));
-  return res.status(200).json({ success: true, received: clean.length, added, duplicates: clean.length - added });
+  if (added || updated) await kv.set(inboxKey, inbox.slice(-XGPS_INBOX_MAX));
+  return res.status(200).json({ success: true, received: clean.length, added, updated, duplicates: clean.length - added - updated });
 }
 
 if (['xgps-token', 'xgps-inbox', 'xgps-pin'].includes(req.query?.action)) {
